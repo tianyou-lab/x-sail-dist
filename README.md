@@ -94,50 +94,7 @@ XUI_UPDATE_TAG="v3.12.0" bash <(curl -fsSL https://raw.githubusercontent.com/tia
 
 ---
 
-## 常用运维工具脚本
-
-### 已装面板，只想补证书
-
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/cert.sh)
-# 或非交互：DOMAIN=panel.example.com bash <(curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/cert.sh)
-```
-
-不会改动端口/路径/密码，只申请证书 → 写入面板 → 重启 → 输出 HTTPS 地址。
-
-### 连不上？一键诊断
-
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/diag.sh)
-```
-
-检查面板服务、Xray 进程与配置、监听端口、防火墙、REALITY 伪装目标可达性、出网连通性与错误日志。
-
-### 链接连不上？校验分享链接
-
-```bash
-bash <(curl -fsSL "https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/checklink.sh?$(date +%s)") "vless://你的链接"
-```
-
-逐项比对：网络类型 / 安全类型 / UUID / flow / SNI / shortId / pbk / 域名解析，直接指出哪一项不匹配。
-
-### 换节点端口（高位端口被墙时）
-
-```bash
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/tianyou-lab/x-sail-dist@main/switchport.sh) 443
-```
-
-改入站端口 → 放行新端口 → 重启 Xray → 输出新的分享链接（uuid/pbk/sid/sni 全部保留）。
-可选 `--inbound <ID>` 只改某个入站，`--domain <域名>` 指定链接里的主机名。
-
-### IP 被墙 / 直连不通 → Cloudflare 中转
-
-```bash
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/tianyou-lab/x-sail-dist@main/cdnsetup.sh) cdn.你的域名.com
-```
-
-自动创建 VLESS + WebSocket 入站（源站明文 80 端口），并输出 CF 配置步骤与 `wss://` 客户端链接。
-客户端只连 Cloudflare 的 443，不依赖服务器 IP 直连。
+## 实用工具
 
 ### 买 VPS 前检测 IP 是否被墙
 
