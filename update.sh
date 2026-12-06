@@ -753,8 +753,13 @@ update_x-ui() {
             echo -e "${yellow}Migration failed, restoring previous x-ui binary...${plain}"
             cp -f "${update_work_dir}/x-ui.prev" "${xui_folder}/x-ui"
             chmod +x "${xui_folder}/x-ui"
-            systemctl enable x-ui > /dev/null 2>&1 || true
-            systemctl start x-ui > /dev/null 2>&1 || true
+            if [[ $release == "alpine" ]]; then
+                rc-update add x-ui > /dev/null 2>&1 || true
+                rc-service x-ui start > /dev/null 2>&1 || true
+            else
+                systemctl enable x-ui > /dev/null 2>&1 || true
+                systemctl start x-ui > /dev/null 2>&1 || true
+            fi
         fi
         if [[ $release == "alpine" ]]; then
             rm -f "${xui_rc_temp}"
