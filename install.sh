@@ -11,11 +11,17 @@ set -uo pipefail
 # 默认从 GitHub Release 下载（可通过环境变量覆盖）
 GH_OWNER="${GH_OWNER:-tianyou-lab}"
 GH_REPO="${GH_REPO:-3-xui-dist}"
-GH_TAG="${GH_TAG:-v25.10.13.1}"
+GH_TAG="${GH_TAG:-latest}"
 PKG_NAME="${PKG_NAME:-x-panel-v25.10.13-precompiled.tar.gz}"
 # 私有仓库需提供 token：TOKEN=ghp_xxx
 GH_TOKEN="${TOKEN:-${GH_TOKEN:-}}"
-BASE_URL="${BASE_URL:-https://github.com/$GH_OWNER/$GH_REPO/releases/download/$GH_TAG}"
+if [[ -z "${BASE_URL:-}" ]]; then
+    if [[ "$GH_TAG" == "latest" ]]; then
+        BASE_URL="https://github.com/$GH_OWNER/$GH_REPO/releases/latest/download"
+    else
+        BASE_URL="https://github.com/$GH_OWNER/$GH_REPO/releases/download/$GH_TAG"
+    fi
+fi
 XUI_HOME=/usr/local/x-ui
 XUI_DB=/etc/x-ui
 SERVICE_FILE=/etc/systemd/system/x-ui.service
