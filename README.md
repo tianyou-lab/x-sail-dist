@@ -68,7 +68,7 @@ Invoke-WebRequest https://cdn.jsdelivr.net/gh/tianyou-lab/x-sail-dist@main/testi
 
 ## 安装内容
 
-- 静态编译的 `x-ui`（musl 静态链接，无 glibc 依赖，linux/amd64）
+- 静态编译的 X-Sail 主程序（`x-sail-linux-amd64`，musl 静态链接，无 glibc 依赖）
 - `bin/`：xray 内核 + geoip/geosite 数据
 - 自动生成随机端口 / 随机访问路径 / 随机密码
 - systemd 服务、防火墙端口放行、日志轮转（logrotate + journald 限额 + 每小时守卫）、BBR
@@ -80,6 +80,7 @@ Invoke-WebRequest https://cdn.jsdelivr.net/gh/tianyou-lab/x-sail-dist@main/testi
 
 | 版本 | 说明 |
 |---|---|
+| v25.10.13.4 | Release 资产全面更名为 `x-sail-linux-amd64` 与 `x-sail-linux-amd64.tar.gz`，兼容旧版无缝一键升级 |
 | v25.10.13.3 | 仓库与更新源全面迁移至 `tianyou-lab/x-sail-dist`；浏览器标签页标题与菜单统一为 `X-Sail` |
 | v25.10.13.2 | X-Sail 品牌更新；路由/出站列表多选与全选、路由按入站标签下拉筛选；批量创建新增固定前缀+序号位数；面板自动更新检测推送与一键升级重启；移除 x-ui 菜单广告 |
 | v25.10.13.1 | 初始定制版；移除实用导航与 TG 群链接；日志治理；批量生成出站/路由；多防火墙端口放行；交互式域名与证书 |

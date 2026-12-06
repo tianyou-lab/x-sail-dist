@@ -25,13 +25,15 @@ jobs:
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
 
           mkdir -p dist
-          cp -f install.sh SHA256SUMS x-panel-v25.10.13-precompiled.tar.gz dist/
-          tar -xzf x-panel-v25.10.13-precompiled.tar.gz -C dist ./x-ui || tar -xzf x-panel-v25.10.13-precompiled.tar.gz -C dist x-ui
+          cp -f install.sh SHA256SUMS x-sail-linux-amd64.tar.gz dist/
+          tar -xzf x-sail-linux-amd64.tar.gz -C dist ./x-ui || tar -xzf x-sail-linux-amd64.tar.gz -C dist x-ui
+          mv -f dist/x-ui dist/x-sail-linux-amd64
+          chmod 755 dist/x-sail-linux-amd64
 
           echo "=== Verify SHA256 ==="
           (
             cd dist
-            grep -E ' (x-ui|x-panel-v25\.10\.13-precompiled\.tar\.gz)$' SHA256SUMS | sha256sum -c -
+            sha256sum -c SHA256SUMS
           )
           ls -lh dist/
 
@@ -45,15 +47,15 @@ jobs:
             gh release edit "$TAG" --title "X-Sail $TAG" --notes-file RELEASE_NOTES.md --latest
             gh release upload "$TAG" \
               dist/install.sh \
-              dist/x-ui \
-              dist/x-panel-v25.10.13-precompiled.tar.gz \
+              dist/x-sail-linux-amd64 \
+              dist/x-sail-linux-amd64.tar.gz \
               dist/SHA256SUMS \
               --clobber
           else
             gh release create "$TAG" \
               dist/install.sh \
-              dist/x-ui \
-              dist/x-panel-v25.10.13-precompiled.tar.gz \
+              dist/x-sail-linux-amd64 \
+              dist/x-sail-linux-amd64.tar.gz \
               dist/SHA256SUMS \
               --title "X-Sail $TAG" \
               --notes-file RELEASE_NOTES.md \

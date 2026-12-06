@@ -12,7 +12,7 @@ set -uo pipefail
 GH_OWNER="${GH_OWNER:-tianyou-lab}"
 GH_REPO="${GH_REPO:-x-sail-dist}"
 GH_TAG="${GH_TAG:-latest}"
-PKG_NAME="${PKG_NAME:-x-panel-v25.10.13-precompiled.tar.gz}"
+PKG_NAME="${PKG_NAME:-x-sail-linux-amd64.tar.gz}"
 # 私有仓库需提供 token：TOKEN=ghp_xxx
 GH_TOKEN="${TOKEN:-${GH_TOKEN:-}}"
 if [[ -z "${BASE_URL:-}" ]]; then
@@ -250,8 +250,13 @@ if [[ -x "$XUI_HOME/x-ui" ]]; then
     cp -f "$XUI_HOME/x-ui" "$XUI_HOME/x-ui.bak.$(date +%Y%m%d%H%M%S)" && warn "已备份旧二进制"
 fi
 tar -xzf "$TMP_DIR/$PKG_NAME" -C "$TMP_DIR" || die "解压失败"
-[[ -f "$TMP_DIR/x-ui" ]] || die "安装包内缺少 x-ui"
-cp -f "$TMP_DIR/x-ui" "$XUI_HOME/x-ui"
+if [[ -f "$TMP_DIR/x-sail" ]]; then
+    cp -f "$TMP_DIR/x-sail" "$XUI_HOME/x-ui"
+elif [[ -f "$TMP_DIR/x-ui" ]]; then
+    cp -f "$TMP_DIR/x-ui" "$XUI_HOME/x-ui"
+else
+    die "安装包内缺少主程序"
+fi
 chmod 755 "$XUI_HOME/x-ui"
 if [[ -d "$TMP_DIR/bin" ]]; then
     rm -rf "$XUI_HOME/bin"
@@ -559,7 +564,7 @@ echo "================================="
 # 保存凭据到文件
 cat > "$CRED_FILE" <<CREDEOF
 ========================================
-X-Panel v25.10.13 登录凭据
+X-Sail 面板登录凭据
 ========================================
 生成时间: $(date '+%Y-%m-%d %H:%M:%S')
 
