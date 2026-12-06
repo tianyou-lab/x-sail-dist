@@ -1,6 +1,6 @@
 #!/bin/bash
 # X-Panel 证书配置脚本（已安装面板的机器可单独运行）
-#   bash <(curl -fsSL https://raw.githubusercontent.com/tianyou-lab/3-xui-dist/main/cert.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/cert.sh)
 # 作用：为已有面板申请 Let's Encrypt 证书、写入面板、开启自动续期
 # 可选：DOMAIN=panel.example.com 直接指定域名（非交互）
 set -uo pipefail

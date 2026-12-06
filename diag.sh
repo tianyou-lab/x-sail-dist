@@ -1,6 +1,6 @@
 #!/bin/bash
 # X-Panel 连接诊断 v2（在面板所在服务器上以 root 运行）
-#   bash <(curl -fsSL https://raw.githubusercontent.com/tianyou-lab/3-xui-dist/main/diag.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/diag.sh)
 set -uo pipefail
 
 XUI_HOME=/usr/local/x-ui

@@ -1,6 +1,6 @@
 #!/bin/bash
-# X-Panel 在线一键安装（从 GitHub Release 下载）
-#   bash <(curl -fsSL https://raw.githubusercontent.com/tianyou-lab/3-xui-dist/main/install.sh)
+# X-Sail 在线一键安装（从 GitHub Release 下载）
+#   bash <(curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/install.sh)
 # 私有仓库：TOKEN=ghp_xxx bash <(curl -fsSL -H "Authorization: Bearer ghp_xxx" <同上URL>)
 # 交互式：安装过程中会询问「是否使用域名并自动签发免费证书」
 # 可选环境变量：PANEL_PORT WEB_PATH USERNAME PASSWORD DOMAIN（给了域名则自动申请证书）
@@ -10,7 +10,7 @@ set -uo pipefail
 
 # 默认从 GitHub Release 下载（可通过环境变量覆盖）
 GH_OWNER="${GH_OWNER:-tianyou-lab}"
-GH_REPO="${GH_REPO:-3-xui-dist}"
+GH_REPO="${GH_REPO:-x-sail-dist}"
 GH_TAG="${GH_TAG:-latest}"
 PKG_NAME="${PKG_NAME:-x-panel-v25.10.13-precompiled.tar.gz}"
 # 私有仓库需提供 token：TOKEN=ghp_xxx
