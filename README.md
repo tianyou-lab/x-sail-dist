@@ -167,11 +167,7 @@ Invoke-WebRequest https://cdn.jsdelivr.net/gh/tianyou-lab/x-sail-dist@main/testi
 
 | 版本 | 说明 |
 | --- | --- |
-| **v3.12.0** | 全新 X-Sail v3 架构：极光毛玻璃总览与扁平四项侧栏；11 种协议一键配置 + 端口占用检测与本机防火墙（`ufw`/`firewalld`/`iptables`）按 TCP/UDP 自动放行；入站展开客户端子表与固定前缀+序号位数批量创建；Xray 折叠式基础配置、路由/出站全选批量删除、一键分流预设与粘贴代理批量生成；整合「多机器统一管理」（节点/主机/分组）并内置指引；安装自动随机化订阅路径；全中文内置 `X-Sail Panel API` 与 `WebSocket 事件` 文档；面板与 CLI 全面切换至 `tianyou-lab/x-sail-dist` 更新源并新增 `update.sh` |
-| v25.10.13.4 | Release 资产全面更名为 `x-sail-linux-amd64` 与 `x-sail-linux-amd64.tar.gz`，兼容旧版无缝一键升级 |
-| v25.10.13.3 | 仓库与更新源全面迁移至 `tianyou-lab/x-sail-dist`；浏览器标签页标题与菜单统一为 `X-Sail` |
-| v25.10.13.2 | X-Sail 品牌更新；路由/出站列表多选与全选、路由按入站标签下拉筛选；批量创建新增固定前缀+序号位数；面板自动更新检测推送与一键升级重启；移除 x-ui 菜单广告 |
-| v25.10.13.1 | 初始定制版；移除实用导航与 TG 群链接；日志治理；批量生成出站/路由；多防火墙端口放行；交互式域名与证书 |
+| **v3.12.0** | 初始版本：极光毛玻璃总览与扁平四项侧栏；11 种协议一键配置 + 端口占用检测与本机防火墙（`ufw`/`firewalld`/`iptables`）按 TCP/UDP 自动放行；入站展开客户端子表与固定前缀+序号位数批量创建；Xray 折叠式基础配置、路由/出站全选批量删除、一键分流预设与粘贴代理批量生成；整合「多机器统一管理」（节点/主机/分组）并内置指引；安装自动随机化订阅路径；全中文内置 `X-Sail Panel API` 与 `WebSocket 事件` 文档；面板与 CLI 全面切换至 `tianyou-lab/x-sail-dist` 更新源并新增 `update.sh` |
 
 ## 环境变量
 
