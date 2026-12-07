@@ -895,7 +895,7 @@ prompt_or_default() {
     fi
 }
 
-# write_install_result <user> <pass> <port> <webpath> <scheme> <host> <token> <dbtype>
+# write_install_result <user> <pass> <port> <webpath> <scheme> <host> <token> <dbtype> [server_ip]
 # Persists a parseable, root-only credentials file consumed by cloud-init/MOTD.
 # Values are written with printf '%q' so a pinned password/username containing
 # spaces, quotes, $(...) or backticks is shell-escaped and the file stays safely
@@ -904,10 +904,17 @@ prompt_or_default() {
 # Postgres env file (/etc/default/x-ui).
 write_install_result() {
     local u="$1" p="$2" port="$3" wbp="$4" scheme="$5" host="$6" token="$7" dbtype="$8"
+    local srv_ip="${9:-${INSTALL_FINAL_IP:-$host}}"
     local result_file="/etc/x-ui/install-result.env"
     local cred_file="${CRED_FILE:-/root/x-sail-credentials.txt}"
     local url_host="${host:-SERVER_IP_UNKNOWN}"
+    local ip_host="${srv_ip:-${url_host}}"
     local clean_wbp="${wbp#/}"
+    clean_wbp="${clean_wbp%/}"
+    local display_path="/"
+    [[ -n "$clean_wbp" ]] && display_path="/${clean_wbp}/"
+    local primary_url="${scheme}://${url_host}:${port}${display_path}"
+    local http_url="http://${ip_host}:${port}${display_path}"
     install -d -m 700 /etc/x-ui 2> /dev/null
     local prev_umask
     prev_umask=$(umask)
@@ -917,7 +924,7 @@ write_install_result() {
         printf 'XUI_PASSWORD=%q\n' "$p"
         printf 'XUI_PANEL_PORT=%q\n' "$port"
         printf 'XUI_WEB_BASE_PATH=%q\n' "$clean_wbp"
-        printf 'XUI_ACCESS_URL=%q\n' "${scheme}://${url_host}:${port}/${clean_wbp}"
+        printf 'XUI_ACCESS_URL=%q\n' "$primary_url"
         printf 'XUI_API_TOKEN=%q\n' "$token"
         printf 'XUI_DB_TYPE=%q\n' "$dbtype"
     } > "$result_file"; then
@@ -929,29 +936,42 @@ write_install_result() {
     chown root:root "$result_file" 2> /dev/null || true
 
     # 同时保存人类可读的中文凭据汇总文件（兼容旧版安装习惯）
-    if cat > "$cred_file" 2> /dev/null << CREDEOF; then
+    if {
+        cat << CREDEOF
 ========================================
 X-Sail 面板登录凭据
 ========================================
 生成时间: $(date '+%Y-%m-%d %H:%M:%S')
 
-登录地址: ${scheme}://${url_host}:${port}/${clean_wbp}
 用户名:   ${u}
 密码:     ${p}
 端口:     ${port}
-访问路径: /${clean_wbp}
+访问路径: ${display_path}
 数据库:   ${dbtype}
 API Token: ${token}
+
+========================================
+登录地址:
+========================================
+CREDEOF
+        if [[ "$scheme" == "https" ]]; then
+            echo "HTTPS: ${primary_url}"
+            echo "HTTP:  ${http_url}"
+        else
+            echo "HTTP:  ${primary_url}"
+        fi
+        cat << CREDEOF
 
 ========================================
 安全提示:
 ========================================
 1. 请妥善保管此文件（权限 600，仅 root 可读）
 2. 首次登录后建议及时修改密码
-3. 如忘记凭据，可执行 x-sail 菜单重置
+3. 如忘记凭据，可执行 x-sail 菜单（选 7）重置
 4. 查看凭据命令: cat ${cred_file}
 ========================================
 CREDEOF
+    } > "$cred_file" 2> /dev/null; then
         chmod 600 "$cred_file" 2> /dev/null
         chown root:root "$cred_file" 2> /dev/null || true
         echo -e "${green}登录凭据已保存至 ${cred_file} 与 ${result_file}（权限 600）${plain}"
@@ -1649,6 +1669,7 @@ prompt_and_setup_ssl() {
 
     local ssl_choice=""
     SSL_SCHEME="https"
+    SSL_CERT_MODE="none"
 
     echo -e "${yellow}请选择 SSL 证书配置方式：${plain}"
     echo -e "${green}1.${plain} Let's Encrypt 域名证书（90 天有效，自动续期，推荐有域名时使用）"
@@ -1693,15 +1714,18 @@ prompt_and_setup_ssl() {
 
                 if [[ -n "${cert_domain}" ]]; then
                     SSL_HOST="${cert_domain}"
+                    SSL_CERT_MODE="acme_domain"
                     echo -e "${green}✓ 域名 SSL 证书配置成功：${cert_domain}${plain}"
                 else
                     echo -e "${yellow}SSL 证书可能已签发，但未能提取域名信息${plain}"
                     SSL_HOST="${server_ip}"
+                    SSL_CERT_MODE="acme_domain"
                 fi
             else
                 echo -e "${red}域名 SSL 证书配置失败，面板仍可通过 HTTP 访问，稍后可运行 x-sail 菜单重新申请。${plain}"
                 SSL_SCHEME="http"
                 SSL_HOST="${server_ip}"
+                SSL_CERT_MODE="none"
             fi
             ;;
         2)
@@ -1743,11 +1767,13 @@ prompt_and_setup_ssl() {
 
                 if setup_ip_certificate "${server_ip}" "${ipv6_addr}"; then
                     SSL_HOST="${server_ip}"
+                    SSL_CERT_MODE="acme_ip"
                     echo -e "${green}✓ Let's Encrypt IP 证书配置成功！${plain}"
                 else
                     echo -e "${red}✗ IP 证书配置失败，请检查所选地址的 80 端口是否放行。${plain}"
                     SSL_SCHEME="http"
                     SSL_HOST="${server_ip}"
+                    SSL_CERT_MODE="none"
                 fi
             fi
             ;;
@@ -1797,6 +1823,7 @@ prompt_and_setup_ssl() {
             else
                 SSL_HOST="${server_ip}"
             fi
+            SSL_CERT_MODE="custom"
 
             echo -e "${green}✓ 自定义证书路径已写入面板。${plain}"
             echo -e "${yellow}提示：自定义证书需由您自行负责后续续期。${plain}"
@@ -1900,6 +1927,17 @@ config_after_install() {
             done
         fi
     fi
+
+    INSTALL_FINAL_IP="${server_ip}"
+    INSTALL_FINAL_USER=""
+    INSTALL_FINAL_PASS=""
+    INSTALL_FINAL_SUBPATH=""
+    INSTALL_FINAL_API_TOKEN=""
+    INSTALL_FINAL_DB_LABEL=""
+    INSTALL_FINAL_SCHEME="http"
+    INSTALL_FINAL_HOST="${server_ip}"
+    INSTALL_FINAL_CERT_MODE="none"
+    INSTALL_WAS_FRESH=0
 
     if [[ -z "$existing_webBasePath" ]]; then
         if [[ "$existing_hasDefaultCredential" == "true" ]]; then
@@ -2116,11 +2154,23 @@ EOF
             : "${SSL_HOST:=${server_ip}}"
             local db_type_out="sqlite"
             [[ "$db_choice" == "2" ]] && db_type_out="postgres"
+            INSTALL_FINAL_USER="${config_username}"
+            INSTALL_FINAL_PASS="${config_password}"
+            INSTALL_FINAL_PORT="${config_port}"
+            INSTALL_FINAL_WEBPATH="${display_wbp}"
+            INSTALL_FINAL_SUBPATH="${config_subPath}"
+            INSTALL_FINAL_API_TOKEN="${config_apiToken}"
+            INSTALL_FINAL_DB_LABEL="${db_label}"
+            INSTALL_FINAL_SCHEME="${SSL_SCHEME}"
+            INSTALL_FINAL_HOST="${SSL_HOST}"
+            INSTALL_FINAL_CERT_MODE="${SSL_CERT_MODE:-none}"
+            INSTALL_WAS_FRESH=1
             write_install_result "${config_username}" "${config_password}" "${config_port}" \
                 "${display_wbp}" "${SSL_SCHEME}" "${SSL_HOST}" "${config_apiToken}" "${db_type_out}"
         else
             INSTALL_FINAL_PORT="${existing_port}"
             local config_webBasePath=$(gen_random_string 18)
+            INSTALL_FINAL_WEBPATH="${config_webBasePath}"
             echo -e "${yellow}检测到访问路径为空或根路径，正在自动生成安全随机路径...${plain}"
             ${xui_folder}/x-ui setting -webBasePath "${config_webBasePath}"
             echo -e "${green}新访问路径: /${config_webBasePath}${plain}"
@@ -2133,13 +2183,24 @@ EOF
                 echo -e "${yellow}Let's Encrypt 现已同时支持域名证书与 IP 证书！${plain}"
                 echo ""
                 prompt_and_setup_ssl "${existing_port}" "${config_webBasePath}" "${server_ip}"
-                echo -e "${green}面板地址: ${SSL_SCHEME}://${SSL_HOST}:${existing_port}/${config_webBasePath}${plain}"
+                INSTALL_FINAL_SCHEME="${SSL_SCHEME:-http}"
+                INSTALL_FINAL_HOST="${SSL_HOST:-${server_ip}}"
+                INSTALL_FINAL_CERT_MODE="${SSL_CERT_MODE:-none}"
+                echo -e "${green}面板地址: ${INSTALL_FINAL_SCHEME}://${INSTALL_FINAL_HOST}:${existing_port}/${config_webBasePath}${plain}"
             else
-                echo -e "${green}面板地址: https://${server_ip}:${existing_port}/${config_webBasePath}${plain}"
+                local cert_host="${server_ip}"
+                if [[ "${existing_cert}" =~ ^/root/cert/([^/]+)/ ]] && [[ "${BASH_REMATCH[1]}" != "ip" ]]; then
+                    cert_host="${BASH_REMATCH[1]}"
+                fi
+                INSTALL_FINAL_SCHEME="https"
+                INSTALL_FINAL_HOST="${cert_host}"
+                INSTALL_FINAL_CERT_MODE="existing"
+                echo -e "${green}面板地址: https://${cert_host}:${existing_port}/${config_webBasePath}${plain}"
             fi
         fi
     else
         INSTALL_FINAL_PORT="${existing_port}"
+        INSTALL_FINAL_WEBPATH="${existing_webBasePath}"
         if [[ "$existing_hasDefaultCredential" == "true" ]]; then
             local config_username="${XUI_USERNAME:-$(gen_random_string 10)}"
             local config_password="${XUI_PASSWORD:-$(gen_random_string 10)}"
@@ -2156,6 +2217,10 @@ EOF
             config_apiToken=$(${xui_folder}/x-ui setting -getApiToken | grep -Eo 'apiToken: .+' | awk '{print $2}')
             : "${SSL_SCHEME:=https}"
             : "${SSL_HOST:=${server_ip}}"
+            INSTALL_FINAL_USER="${config_username}"
+            INSTALL_FINAL_PASS="${config_password}"
+            INSTALL_FINAL_API_TOKEN="${config_apiToken}"
+            INSTALL_WAS_FRESH=1
             write_install_result "${config_username}" "${config_password}" "${existing_port}" \
                 "${existing_webBasePath}" "${SSL_SCHEME}" "${SSL_HOST}" "${config_apiToken}" "${XUI_DB_TYPE:-sqlite}"
         else
@@ -2171,8 +2236,18 @@ EOF
             echo -e "${yellow}Let's Encrypt 现已同时支持域名证书与 IP 证书！${plain}"
             echo ""
             prompt_and_setup_ssl "${existing_port}" "${existing_webBasePath}" "${server_ip}"
-            echo -e "${green}面板地址: ${SSL_SCHEME}://${SSL_HOST}:${existing_port}/${existing_webBasePath}${plain}"
+            INSTALL_FINAL_SCHEME="${SSL_SCHEME:-http}"
+            INSTALL_FINAL_HOST="${SSL_HOST:-${server_ip}}"
+            INSTALL_FINAL_CERT_MODE="${SSL_CERT_MODE:-none}"
+            echo -e "${green}面板地址: ${INSTALL_FINAL_SCHEME}://${INSTALL_FINAL_HOST}:${existing_port}/${existing_webBasePath}${plain}"
         else
+            local cert_host="${server_ip}"
+            if [[ "${existing_cert}" =~ ^/root/cert/([^/]+)/ ]] && [[ "${BASH_REMATCH[1]}" != "ip" ]]; then
+                cert_host="${BASH_REMATCH[1]}"
+            fi
+            INSTALL_FINAL_SCHEME="https"
+            INSTALL_FINAL_HOST="${cert_host}"
+            INSTALL_FINAL_CERT_MODE="existing"
             echo -e "${green}已检测到 SSL 证书配置，无需重复配置。${plain}"
         fi
     fi
@@ -2898,6 +2973,186 @@ BBREOF
     fi
 }
 
+# 安装末尾统一汇总输出面板登录信息（新装与重装均在屏幕最底部清晰展示）
+print_install_summary() {
+    local port="${INSTALL_FINAL_PORT:-}"
+    local wbp="${INSTALL_FINAL_WEBPATH:-}"
+    local srv_ip="${INSTALL_FINAL_IP:-}"
+    local scheme="${INSTALL_FINAL_SCHEME:-http}"
+    local host="${INSTALL_FINAL_HOST:-}"
+    local cert_mode="${INSTALL_FINAL_CERT_MODE:-none}"
+    local user="${INSTALL_FINAL_USER:-}"
+    local pass="${INSTALL_FINAL_PASS:-}"
+    local sub_path="${INSTALL_FINAL_SUBPATH:-}"
+    local api_token="${INSTALL_FINAL_API_TOKEN:-}"
+    local db_label="${INSTALL_FINAL_DB_LABEL:-}"
+    local cred_file="${CRED_FILE:-/root/x-sail-credentials.txt}"
+    local result_file="/etc/x-ui/install-result.env"
+    local has_real_creds=0
+
+    if [[ -z "$port" || -z "$wbp" ]] && [[ -x "${xui_folder}/x-ui" ]]; then
+        local show_out=""
+        show_out=$("${xui_folder}/x-ui" setting -show true 2> /dev/null || true)
+        [[ -z "$port" ]] && port=$(printf '%s\n' "$show_out" | awk '/^port: / {print $2; exit}')
+        [[ -z "$wbp" ]] && wbp=$(printf '%s\n' "$show_out" | awk '/^webBasePath: / {sub(/^webBasePath: ?/, ""); print; exit}')
+    fi
+    [[ -n "$port" ]] || port="2053"
+    wbp="${wbp#/}"
+    wbp="${wbp%/}"
+    local web_path="/"
+    [[ -n "$wbp" ]] && web_path="/${wbp}/"
+
+    if [[ -z "$srv_ip" ]]; then
+        srv_ip=$(curl -fsS --max-time 5 https://api4.ipify.org 2> /dev/null || curl -fsS --max-time 5 https://ipv4.icanhazip.com 2> /dev/null || echo "YOUR_SERVER_IP")
+    fi
+    [[ -n "$host" ]] || host="$srv_ip"
+
+    # 重装/二次运行保留已有凭据时，优先从上次安装记录恢复明文账号密码（仅端口与路径一致时）
+    if [[ -n "$user" && -n "$pass" ]]; then
+        has_real_creds=1
+    elif [[ -r "$result_file" ]]; then
+        local saved_vals=""
+        saved_vals=$(
+            set +e
+            # shellcheck disable=SC1090
+            source "$result_file" 2> /dev/null
+            printf '%s\n%s\n%s\n%s\n%s\n' \
+                "${XUI_PANEL_PORT:-}" "${XUI_WEB_BASE_PATH:-}" \
+                "${XUI_USERNAME:-}" "${XUI_PASSWORD:-}" "${XUI_API_TOKEN:-}"
+        )
+        local s_port s_wbp s_user s_pass s_token
+        {
+            IFS= read -r s_port
+            IFS= read -r s_wbp
+            IFS= read -r s_user
+            IFS= read -r s_pass
+            IFS= read -r s_token
+        } <<< "$saved_vals"
+        s_wbp="${s_wbp#/}"
+        s_wbp="${s_wbp%/}"
+        if [[ "$s_port" == "$port" && "$s_wbp" == "$wbp" && -n "$s_user" && -n "$s_pass" ]]; then
+            user="$s_user"
+            pass="$s_pass"
+            [[ -z "$api_token" && -n "$s_token" ]] && api_token="$s_token"
+            has_real_creds=1
+        fi
+    fi
+
+    # 刷新凭据文件（含最新 HTTPS/HTTP 地址；若重装且未知密码且已有旧凭据文件，不覆盖旧密码）
+    local db_type_out="${XUI_DB_TYPE:-sqlite}"
+    if [[ "$has_real_creds" == "1" ]]; then
+        write_install_result "$user" "$pass" "$port" "$wbp" "$scheme" "$host" "$api_token" "$db_type_out" "$srv_ip" > /dev/null 2>&1 || true
+    elif [[ ! -s "$cred_file" ]]; then
+        local prev_umask
+        prev_umask=$(umask)
+        umask 077
+        {
+            cat << CREDEOF
+========================================
+X-Sail 面板登录信息
+========================================
+生成时间: $(date '+%Y-%m-%d %H:%M:%S')
+
+用户名:   （沿用现有账号）
+密码:     （沿用现有密码，遗忘请运行 x-sail 选 7 重置）
+端口:     ${port}
+访问路径: ${web_path}
+
+========================================
+登录地址:
+========================================
+CREDEOF
+            if [[ "$scheme" == "https" ]]; then
+                echo "HTTPS: https://${host}:${port}${web_path}"
+                echo "HTTP:  http://${srv_ip}:${port}${web_path}"
+            else
+                echo "HTTP:  http://${host}:${port}${web_path}"
+            fi
+            cat << CREDEOF
+
+========================================
+安全提示:
+========================================
+1. 请妥善保管此文件（权限 600，仅 root 可读）
+2. 如忘记凭据，可执行 x-sail 菜单（选 7）重置
+3. 查看命令: cat ${cred_file}
+========================================
+CREDEOF
+        } > "$cred_file" 2> /dev/null || true
+        chmod 600 "$cred_file" 2> /dev/null || true
+        chown root:root "$cred_file" 2> /dev/null || true
+        umask "$prev_umask"
+    fi
+
+    local https_url="https://${host}:${port}${web_path}"
+    local http_url="http://${srv_ip}:${port}${web_path}"
+    [[ "$host" == "127.0.0.1" ]] && http_url="http://127.0.0.1:${port}${web_path}"
+
+    echo ""
+    echo -e "${green}=========== 安装完成 ===========${plain}"
+    echo -e "${green}X-Sail 面板和 Xray 启动成功！${plain}"
+    echo "----------------------------------------------"
+    echo -e "${yellow}---->>> 以下为面板重要信息，请自行记录保存 <<<----${plain}"
+    echo "================================="
+    echo "📋 面板登录信息："
+    echo ""
+    if [[ "$scheme" == "https" ]]; then
+        echo -e "🌐 HTTPS登录地址: ${green}${https_url}${plain}"
+        echo -e "🌐 备用HTTP地址:  ${blue}${http_url}${plain}"
+        case "$cert_mode" in
+            acme_domain)
+                echo -e "${green}✅ SSL证书已自动申请并配置（acme.sh 自动续期）${plain}"
+                ;;
+            acme_ip)
+                echo -e "${green}✅ IP SSL 证书已自动申请并配置（约 6 天有效，定时自动续期）${plain}"
+                ;;
+            custom)
+                echo -e "${green}✅ 已配置自定义 SSL 证书${plain}"
+                ;;
+            existing)
+                echo -e "${green}✅ 已复用现有 SSL 证书配置${plain}"
+                ;;
+            *)
+                echo -e "${green}✅ SSL证书已配置${plain}"
+                ;;
+        esac
+        echo -e "${green}✅ 可直接复制上述HTTPS地址登录面板${plain}"
+    else
+        echo -e "🌐 HTTP登录地址:  ${green}${http_url}${plain}"
+        if [[ "$host" == "127.0.0.1" ]]; then
+            echo -e "${yellow}⚠️  面板当前仅监听 127.0.0.1，请通过 SSH 隧道或本机反代访问${plain}"
+        else
+            echo -e "${yellow}⚠️  未配置SSL证书，建议使用HTTPS访问（可运行 x-sail 选 20 申请）${plain}"
+        fi
+    fi
+    echo ""
+    if [[ "$has_real_creds" == "1" ]]; then
+        echo -e "🔐 用户名:   ${green}${user}${plain}"
+        echo -e "🔑 密码:     ${green}${pass}${plain}"
+    else
+        echo -e "🔐 用户名:   ${yellow}（沿用已有账号）${plain}"
+        echo -e "🔑 密码:     ${yellow}（沿用已有密码，遗忘可运行 x-sail 选 7 重置）${plain}"
+    fi
+    echo -e "🔌 面板端口: ${green}${port}${plain}"
+    echo -e "🔗 访问路径: ${green}${web_path}${plain}"
+    [[ -n "$sub_path" ]] && echo -e "📡 订阅路径: ${green}/${sub_path}/${plain}"
+    [[ -n "$db_label" ]] && echo -e "🗄️  数据库:   ${green}${db_label}${plain}"
+    [[ -n "$api_token" ]] && echo -e "🪪 API Token: ${green}${api_token}${plain}"
+    echo "================================="
+    echo ""
+    echo -e "${yellow}⚠️  重要提示：${plain}"
+    if [[ "${INSTALL_WAS_FRESH:-0}" == "1" ]]; then
+        echo "1. 以上凭据为随机生成，请立即保存！"
+    else
+        echo "1. 已有面板凭据已保持不变，请妥善保管！"
+    fi
+    echo -e "2. 凭据已保存到: ${green}${cred_file}${plain}（查看命令：cat ${cred_file}）"
+    echo "3. 丢失凭据可通过 x-sail 命令重置（执行 x-sail 选 7）"
+    echo -e "4. 云服务器请在控制台安全组放行端口 ${yellow}${port}（TCP）${plain}"
+    echo "================================="
+    echo -e "${green}安装完成！输入 x-sail 随时打开中文管理菜单（兼容 x-ui 命令）${plain}"
+}
+
 echo -e "${green}=============================================${plain}"
 echo -e "${green}     欢迎使用 X-Sail 面板一键安装脚本        ${plain}"
 echo -e "${green}=============================================${plain}"
@@ -2907,6 +3162,4 @@ echo -e "${green}[6/6] 配置防火墙放行、日志治理与 BBR 加速...${pl
 configure_panel_firewall
 setup_log_hardening
 setup_bbr
-if [[ -f "${CRED_FILE}" ]]; then
-    echo -e "${green}提示：完整登录凭据已保存至 ${CRED_FILE}，随时可用 cat ${CRED_FILE} 查看。${plain}"
-fi
+print_install_summary
