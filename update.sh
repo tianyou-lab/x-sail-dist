@@ -71,12 +71,12 @@ trap 'exit 143' TERM
 trap 'exit 130' INT
 
 # check root
-[[ $EUID -ne 0 ]] && _fail "FATAL ERROR: Please run this script with root privilege."
+[[ $EUID -ne 0 ]] && _fail "致命错误：请使用 root 权限运行本脚本。"
 
 if _command_exists curl; then
     curl_bin=$(which curl)
 else
-    _fail "ERROR: Command 'curl' not found."
+    _fail "错误：未找到 curl 命令。"
 fi
 # The panel sets XUI_UPDATE_PROXY to its egress bridge's socks5h URL for the GitHub downloads.
 # The IP lookups use plain curl so they still report this server's own address.
@@ -90,9 +90,9 @@ elif [[ -f /usr/lib/os-release ]]; then
     source /usr/lib/os-release
     release=$ID
 else
-    _fail "Failed to check the system OS, please contact the author!"
+    _fail "无法检测系统发行版，请联系维护者！"
 fi
-echo "The OS release is: $release"
+echo -e "${green}检测到操作系统：${plain}${release}"
 
 arch() {
     case "$(uname -m)" in
@@ -103,11 +103,11 @@ arch() {
         armv6* | armv6) echo 'armv6' ;;
         armv5* | armv5) echo 'armv5' ;;
         s390x) echo 's390x' ;;
-        *) echo -e "${red}Unsupported CPU architecture!${plain}" && rm -f "${cur_dir}/${script_name}" > /dev/null 2>&1 && exit 2 ;;
+        *) echo -e "${red}不支持的 CPU 架构！${plain}" && rm -f "${cur_dir}/${script_name}" > /dev/null 2>&1 && exit 2 ;;
     esac
 }
 
-echo "Arch: $(arch)"
+echo -e "${green}系统架构：${plain}$(arch)"
 
 gen_random_string() {
     local length="$1"
@@ -142,7 +142,7 @@ load_xui_env() {
 }
 
 install_base() {
-    echo -e "${green}Updating and install dependency packages...${plain}"
+    echo -e "${green}正在检查并更新基础依赖包...${plain}"
     case "${release}" in
         ubuntu | debian | armbian)
             apt-get update > /dev/null 2>&1 && apt-get install -y -q cron curl tar tzdata socat openssl > /dev/null 2>&1
@@ -175,7 +175,7 @@ install_base() {
 config_after_update() {
     local panel_needs_restart=0
 
-    echo -e "${yellow}x-ui settings:${plain}"
+    echo -e "${yellow}当前 X-Sail 面板设置：${plain}"
     ${xui_folder}/x-ui setting -show true
 
     # Properly detect empty cert by checking if cert: line exists and has content after it
@@ -191,7 +191,7 @@ config_after_update() {
                 if (failed || credentials != 1 || ports != 1 || paths != 1 || (path != "" && path !~ /^\//)) exit 1
                 print path
             }'); then
-        echo -e "${red}Unable to read webBasePath; leaving existing settings unchanged.${plain}" >&2
+        echo -e "${red}无法读取 webBasePath，保留现有设置未作修改。${plain}" >&2
         return 1
     fi
     existing_webBasePath=${existing_webBasePath#/}
@@ -220,17 +220,17 @@ config_after_update() {
     # Only used to print the access URL; never prompt, the web updater has no TTY.
     if [[ -z "$server_ip" ]]; then
         server_ip=$(hostname -I 2> /dev/null | awk '{print $1}')
-        server_ip="${server_ip:-<server-ip>}"
+        server_ip="${server_ip:-<服务器IP>}"
     fi
 
     # Only an unset or default root path needs initialization.
     if [[ -z "$existing_webBasePath" ]]; then
-        echo -e "${yellow}WebBasePath is missing or set to root. Generating a new one...${plain}"
+        echo -e "${yellow}检测到访问路径为空或根路径，正在生成新的安全随机路径...${plain}"
         local config_webBasePath=$(gen_random_string 18)
         ${xui_folder}/x-ui setting -webBasePath "${config_webBasePath}"
         existing_webBasePath="${config_webBasePath}"
         panel_needs_restart=1
-        echo -e "${green}New WebBasePath: ${config_webBasePath}${plain}"
+        echo -e "${green}新访问路径: /${config_webBasePath}${plain}"
     fi
 
     # An update only updates the panel: TLS stays exactly as configured. Set it up
@@ -242,17 +242,17 @@ config_after_update() {
     fi
     echo ""
     echo -e "${green}═══════════════════════════════════════════${plain}"
-    echo -e "${green}     Panel Access Information              ${plain}"
+    echo -e "${green}     X-Sail 面板访问信息                   ${plain}"
     echo -e "${green}═══════════════════════════════════════════${plain}"
-    echo -e "${green}Access URL: ${access_scheme}://${access_host}:${existing_port}/${existing_webBasePath}${plain}"
+    echo -e "${green}面板访问地址: ${access_scheme}://${access_host}:${existing_port}/${existing_webBasePath}${plain}"
     echo -e "${green}═══════════════════════════════════════════${plain}"
     if [[ -z "$existing_cert" ]]; then
-        echo -e "${yellow}No SSL certificate is configured; the panel is served over HTTP.${plain}"
-        echo -e "${yellow}Run 'x-ui' and choose SSL Certificate Management to set one up.${plain}"
+        echo -e "${yellow}当前未配置 SSL 证书，面板使用 HTTP 访问。${plain}"
+        echo -e "${yellow}可运行 'x-ui' 并选择「SSL 证书管理」随时配置证书。${plain}"
     fi
 
     if [[ "$panel_needs_restart" -eq 1 ]]; then
-        echo -e "${yellow}Restarting panel to apply the new web base path...${plain}"
+        echo -e "${yellow}正在重启面板以应用新访问路径...${plain}"
         systemctl restart x-ui 2> /dev/null || rc-service x-ui restart 2> /dev/null
     fi
 }
@@ -260,31 +260,22 @@ config_after_update() {
 # Delegate only to releases that can honor and persist the administrator's choice.
 setup_fail2ban() {
     if [[ ! -x /usr/bin/x-ui ]] || ! grep -Fq 'setup_fail2ban_for_lifecycle()' /usr/bin/x-ui; then
-        echo -e "${yellow}This release does not support the persistent IP Limit setup policy. Skipping automatic setup.${plain}"
+        echo -e "${yellow}当前版本不支持持久化 IP 限制策略，已跳过自动配置。${plain}"
         return 0
     fi
     if ! /usr/bin/x-ui setup-fail2ban update; then
-        echo -e "${yellow}Fail2ban setup did not finish. Use the IP Limit menu to check its configuration.${plain}"
+        echo -e "${yellow}Fail2ban 配置未完成，可稍后在 x-ui 菜单「IP 限制管理」中检查。${plain}"
     fi
     return 0
 }
 
-# The hardened unit makes /usr, /boot, /efi and /etc read-only. The panel's own
-# updater is expected to escape that sandbox by running this script through a
-# transient systemd-run unit; when systemd-run is unavailable it starts this
-# script as a plain child instead, and that child inherits the sandbox and then
-# cannot write anything this update needs. Say so once, up front, instead of
-# dying partway through with "Failed to download x-ui".
 require_writable_update_paths() {
     local dir probe
     for dir in "${xui_folder%/*}" "/usr/bin"; do
         [[ -n "$dir" && -d "$dir" ]] || continue
         probe="${dir}/.x-ui-write-test.$$"
-        # A real write test rather than [[ -w ]]: this runs as root, where a
-        # permission bit means little and the test only reflects the file mode
-        # and the mount flags, not an immutable attribute or a full filesystem.
         if ! : > "$probe" 2> /dev/null; then
-            _fail "ERROR: ${dir} is not writable for this process (read-only mount, attribute or full filesystem). The panel's fallback updater cannot run inside the hardened systemd sandbox; update from the panel UI (which uses systemd-run) or run 'x-ui update' in a shell."
+            _fail "错误：当前进程无法写入 ${dir}（可能处于只读挂载、不可变属性或 systemd 沙箱内）。请在面板页面升级（使用 systemd-run）或在终端执行 'x-ui update'。"
         fi
         rm -f "$probe"
     done
@@ -326,12 +317,12 @@ _xui_warn_unsupported_hardening() {
         fi
     done
     [[ -n "$missing" ]] || return 0
-    echo -e "${yellow}Note: systemd ${version} ignores part of the hardening in x-ui.service; the panel still starts.${plain}"
-    echo "      Not applied, needs a newer systemd: ${missing}."
+    echo -e "${yellow}提示：当前 systemd ${version} 会忽略 x-ui.service 中的部分沙箱加固项，不影响面板正常启动。${plain}"
+    echo "      以下选项需要更高版本的 systemd：${missing}。"
     if [[ "$version" -lt 231 ]]; then
-        echo "      The panel's folders stay writable through ReadWriteDirectories=, the alias this script installs."
+        echo "      面板目录通过 ReadWriteDirectories= 保持可写。"
     fi
-    echo "      The rest of the hardening is in force. Upgrade systemd to apply the above."
+    echo "      其余安全加固项均已生效。"
     return 0
 }
 
@@ -401,9 +392,8 @@ _xui_service_write_paths_dropin() {
         line="${line} -${escaped_path}"
     done
     if [[ -n "$whitespace_paths" ]]; then
-        echo "Warning: these folders contain whitespace and were left out of" >&2
-        echo "         10-xui-sandbox.conf: $whitespace_paths" >&2
-        echo "         The panel cannot write to them under the unit's sandbox." >&2
+        echo "警告：以下目录名包含空格，已从 10-xui-sandbox.conf 中跳过：$whitespace_paths" >&2
+        echo "      在 systemd 沙箱下，面板可能无法向这些目录写入。" >&2
     fi
     line="${line# }"
     [[ -n "$line" ]] || return 1
@@ -475,16 +465,13 @@ _install_xui_service_unit() {
         return 1
     fi
     if ! _xui_service_write_paths_dropin; then
-        echo -e "${yellow}Warning: could not refresh ${xui_service}/x-ui.service.d/10-xui-sandbox.conf.${plain}"
-        echo -e "${yellow}If XUI_DB_FOLDER or XUI_LOG_FOLDER points outside /etc/x-ui and /var/log/x-ui, the panel may not be able to write to it under ProtectSystem=full.${plain}"
+        echo -e "${yellow}警告：无法刷新 ${xui_service}/x-ui.service.d/10-xui-sandbox.conf。${plain}"
+        echo -e "${yellow}如修改过 XUI_DB_FOLDER 或 XUI_LOG_FOLDER，请检查目录可写权限。${plain}"
     fi
     _xui_warn_unsupported_hardening
     return 0
 }
 
-# Older tags predate some of these files (x-ui.rc arrived in v2.8.4). Serving
-# main's copy against an old binary is the mismatch this pinning exists to
-# prevent, so probe before the old install is removed and refuse the tag.
 require_repo_files() {
     local ref="$1" name status
     shift
@@ -492,7 +479,7 @@ require_repo_files() {
     for name in "$@"; do
         status=$(${curl_bin} -sIL --retry 3 --connect-timeout 15 -o /dev/null -w '%{http_code}' "https://raw.githubusercontent.com/${xsail_repo}/${ref}/${name}")
         if [[ "${status}" != "200" ]]; then
-            _fail "ERROR: ${name} is not available for ${ref} in ${xsail_repo} (HTTP ${status}). The current installation is untouched."
+            _fail "错误：${xsail_repo} 的 ${ref} 版本缺少文件 ${name}（HTTP ${status}），现有安装未受影响。"
         fi
     done
 }
@@ -547,22 +534,22 @@ verify_xsail_checksum() {
         if [[ "${sums_code}" == "200" && -s "${sums_file}" ]]; then
             expected_sha256=$(awk -v f="${asset}" '{gsub(/^\*/, "", $2); if ($2 == f || $2 == "./" f) {print tolower($1); exit}}' "${sums_file}")
         elif [[ "${sums_code}" != "404" ]]; then
-            _fail "ERROR: Failed to download SHA256SUMS for ${asset} (HTTP ${sums_code})"
+            _fail "错误：下载 ${asset} 的 SHA256SUMS 校验文件失败（HTTP ${sums_code}）"
         fi
     else
-        _fail "ERROR: Failed to download the checksum for ${asset} (HTTP ${sidecar_code})"
+        _fail "错误：下载 ${asset} 的校验文件失败（HTTP ${sidecar_code}）"
     fi
 
     if [[ -z "${expected_sha256}" ]]; then
-        echo -e "${yellow}No checksum published for ${asset} in ${tag}, skipping verification${plain}"
+        echo -e "${yellow}版本 ${tag} 未发布 ${asset} 的校验文件，跳过校验${plain}"
         return 0
     fi
 
     actual_sha256=$(sha256sum "${archive}" | awk '{print tolower($1)}')
     if [[ ! "${expected_sha256}" =~ ^[0-9a-f]{64}$ || "${expected_sha256}" != "${actual_sha256}" ]]; then
-        _fail "ERROR: Checksum mismatch for ${asset}: expected ${expected_sha256:-<none>}, got ${actual_sha256}"
+        _fail "错误：${asset} SHA256 校验不匹配：期望 ${expected_sha256:-<无>}，实际 ${actual_sha256}"
     fi
-    echo -e "${green}Checksum verified (${asset}): ${actual_sha256}${plain}"
+    echo -e "${green}安装包 SHA256 校验通过（${asset}）：${actual_sha256}${plain}"
 }
 
 update_x-ui() {
@@ -570,48 +557,48 @@ update_x-ui() {
     local arch_name
     arch_name="$(arch)"
 
-    cd "${xui_folder%/*}/" || _fail "ERROR: Parent directory of ${xui_folder} is missing"
+    cd "${xui_folder%/*}/" || _fail "错误：${xui_folder} 的父目录不存在"
 
     load_xui_env
 
     if [ -f "${xui_folder}/x-ui" ]; then
         current_xui_version=$(${xui_folder}/x-ui -v)
-        echo -e "${green}Current X-Sail version: ${current_xui_version}${plain}"
+        echo -e "${green}当前 X-Sail 版本：${current_xui_version}${plain}"
     else
-        _fail "ERROR: Current X-Sail binary not found at ${xui_folder}/x-ui"
+        _fail "错误：未找到当前 X-Sail 主程序 ${xui_folder}/x-ui"
     fi
 
-    echo -e "${green}Checking X-Sail release from ${xsail_repo}...${plain}"
+    echo -e "${green}正在从 ${xsail_repo} 检查 X-Sail 发布版本...${plain}"
 
     # Positional arg or XUI_UPDATE_TAG targets a specific release tag (e.g.
     # v3.12.1 or dev-latest). Empty resolves the latest stable release.
     if [[ -n "${requested_tag}" ]]; then
         tag_version="${requested_tag}"
-        echo -e "${green}Using requested tag: ${tag_version}${plain}"
+        echo -e "${green}使用指定版本标签：${tag_version}${plain}"
     elif [[ -n "${XUI_UPDATE_TAG}" ]]; then
         tag_version="${XUI_UPDATE_TAG}"
-        echo -e "${green}Using update tag: ${tag_version}${plain}"
+        echo -e "${green}使用目标更新标签：${tag_version}${plain}"
     else
         tag_version=$(${curl_bin} -Ls "https://api.github.com/repos/${xsail_repo}/releases/latest" 2> /dev/null | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
         if [[ -z "$tag_version" ]]; then
-            _fail "ERROR: Failed to fetch X-Sail latest release from ${xsail_repo}; please check GitHub API access"
+            _fail "错误：无法从 ${xsail_repo} 获取 X-Sail 最新版本，请检查 GitHub 网络访问"
         fi
     fi
-    echo -e "Target X-Sail version: ${tag_version} (arch: ${arch_name}), preparing update..."
+    echo -e "${green}目标 X-Sail 版本：${tag_version}（架构：${arch_name}），准备升级...${plain}"
 
     script_ref="${tag_version}"
     if [[ "${tag_version}" == "dev-latest" ]]; then
         script_ref="main"
     fi
 
-    update_work_dir="$(mktemp -d "${xui_folder%/*}/.x-sail-update.XXXXXX")" || _fail "ERROR: Failed to create staging directory"
+    update_work_dir="$(mktemp -d "${xui_folder%/*}/.x-sail-update.XXXXXX")" || _fail "错误：创建临时升级目录失败"
 
     DOWNLOADED_ASSET=""
     DOWNLOADED_ARCHIVE=""
     if ! download_xsail_archive "${tag_version}" "${arch_name}" "${update_work_dir}"; then
-        _fail "ERROR: Failed to download X-Sail ${tag_version} (${arch_name}) from https://github.com/${xsail_repo}/releases/tag/${tag_version}"
+        _fail "错误：下载 X-Sail ${tag_version} (${arch_name}) 失败：https://github.com/${xsail_repo}/releases/tag/${tag_version}"
     fi
-    echo -e "${green}Downloaded ${DOWNLOADED_ASSET}${plain}"
+    echo -e "${green}已下载安装包：${DOWNLOADED_ASSET}${plain}"
 
     verify_xsail_checksum "${tag_version}" "${DOWNLOADED_ASSET}" "${DOWNLOADED_ARCHIVE}" "${update_work_dir}"
 
@@ -620,7 +607,7 @@ update_x-ui() {
     local extract_dir="${update_work_dir}/extract"
     mkdir -p "${extract_dir}"
     if ! tar -xzf "${DOWNLOADED_ARCHIVE}" -C "${extract_dir}" > /dev/null 2>&1; then
-        _fail "ERROR: Failed to extract ${DOWNLOADED_ASSET}; existing installation is untouched"
+        _fail "错误：解压 ${DOWNLOADED_ASSET} 失败，现有面板未受影响"
     fi
 
     local src_dir=""
@@ -632,41 +619,41 @@ update_x-ui() {
         fi
     done
     if [[ -z "${src_dir}" ]]; then
-        _fail "ERROR: Archive ${DOWNLOADED_ASSET} does not contain an x-ui binary; existing installation is untouched"
+        _fail "错误：安装包 ${DOWNLOADED_ASSET} 中缺少 x-ui 主程序，现有面板未受影响"
     fi
     chmod +x "${src_dir}/x-ui" > /dev/null 2>&1
 
     # Download Alpine init script before stopping x-ui (in case egress proxy stops with x-ui).
     if [[ $release == "alpine" ]]; then
-        echo -e "${green}Downloading startup unit x-ui.rc...${plain}"
+        echo -e "${green}正在下载 OpenRC 启动脚本 x-ui.rc...${plain}"
         xui_rc_temp="/etc/init.d/x-ui.tmp.$$"
         rm -f "${xui_rc_temp}"
         ${curl_bin} -fLRo "${xui_rc_temp}" "https://raw.githubusercontent.com/${xsail_repo}/${script_ref}/x-ui.rc" > /dev/null 2>&1 || \
             ${curl_bin} -fLRo "${xui_rc_temp}" "https://raw.githubusercontent.com/${xsail_repo}/main/x-ui.rc" > /dev/null 2>&1
         if [[ ! -s "${xui_rc_temp}" ]]; then
             rm -f "${xui_rc_temp}"
-            _fail "ERROR: Failed to download startup unit x-ui.rc from ${xsail_repo}"
+            _fail "错误：无法从 ${xsail_repo} 下载启动脚本 x-ui.rc"
         fi
     fi
 
     if [[ ! -d "${xui_folder}" ]]; then
-        _fail "ERROR: X-Sail directory ${xui_folder} not found."
+        _fail "错误：未找到 X-Sail 安装目录 ${xui_folder}。"
     fi
 
-    echo -e "${green}Stopping x-ui...${plain}"
+    echo -e "${green}正在停止 x-ui 服务...${plain}"
     if [[ $release == "alpine" ]]; then
         if [ -f "/etc/init.d/x-ui" ]; then
             rc-service x-ui stop > /dev/null 2>&1
             rc-update del x-ui > /dev/null 2>&1
         else
-            _fail "ERROR: x-ui service unit not installed."
+            _fail "错误：未安装 x-ui 服务启动脚本。"
         fi
     else
         if [ -f "${xui_service}/x-ui.service" ]; then
             systemctl stop x-ui > /dev/null 2>&1
             systemctl disable x-ui > /dev/null 2>&1
         else
-            _fail "ERROR: x-ui systemd unit not installed."
+            _fail "错误：未安装 x-ui systemd 服务单元。"
         fi
     fi
 
@@ -677,12 +664,12 @@ update_x-ui() {
     # Keep a temporary backup of the previous binary for rollback on migration failure.
     cp -f "${xui_folder}/x-ui" "${update_work_dir}/x-ui.prev" > /dev/null 2>&1 || true
 
-    echo -e "${green}Installing new X-Sail ${tag_version} files...${plain}"
+    echo -e "${green}正在部署新版 X-Sail ${tag_version} 文件...${plain}"
     mkdir -p "${xui_folder}/bin"
 
     if ! cp -f "${src_dir}/x-ui" "${xui_folder}/x-ui"; then
         cp -f "${update_work_dir}/x-ui.prev" "${xui_folder}/x-ui" > /dev/null 2>&1 || true
-        _fail "ERROR: Failed to install new x-ui binary"
+        _fail "错误：安装新版 x-ui 主程序失败"
     fi
     chmod +x "${xui_folder}/x-ui"
 
@@ -727,14 +714,23 @@ update_x-ui() {
         chmod +x "${xui_folder}/ops/"*.sh > /dev/null 2>&1 || true
     fi
 
-    # Install matching x-ui.sh CLI menu script when bundled.
-    if [[ -s "${src_dir}/x-ui.sh" ]]; then
-        echo -e "${green}Installing x-ui.sh script...${plain}"
-        cp -f "${src_dir}/x-ui.sh" "${xui_folder}/x-ui.sh"
+    # Install matching x-ui.sh CLI menu script (prefer latest main x-ui.sh, fall back to bundled).
+    local xui_script_src=""
+    local xui_script_dl="${update_work_dir}/x-ui.sh.dl"
+    local xui_script_code=""
+    xui_script_code=$(${curl_bin} -sL --connect-timeout 10 --max-time 30 -o "${xui_script_dl}" -w '%{http_code}' "https://raw.githubusercontent.com/${xsail_repo}/main/x-ui.sh" 2> /dev/null || true)
+    if [[ "${xui_script_code}" == "200" && -s "${xui_script_dl}" ]]; then
+        xui_script_src="${xui_script_dl}"
+    elif [[ -s "${src_dir}/x-ui.sh" ]]; then
+        xui_script_src="${src_dir}/x-ui.sh"
+    fi
+    if [[ -n "${xui_script_src}" ]]; then
+        echo -e "${green}正在更新 x-ui.sh 管理菜单脚本...${plain}"
+        cp -f "${xui_script_src}" "${xui_folder}/x-ui.sh"
         local xui_script_temp="/usr/bin/x-ui-temp.$$"
-        if ! cp -f "${src_dir}/x-ui.sh" "${xui_script_temp}" || ! mv -f "${xui_script_temp}" /usr/bin/x-ui; then
+        if ! cp -f "${xui_script_src}" "${xui_script_temp}" || ! mv -f "${xui_script_temp}" /usr/bin/x-ui; then
             rm -f "${xui_script_temp}"
-            _fail "ERROR: Failed to install /usr/bin/x-ui script"
+            _fail "错误：安装 /usr/bin/x-ui 脚本失败"
         fi
         chmod +x "${xui_folder}/x-ui.sh" /usr/bin/x-ui > /dev/null 2>&1
     fi
@@ -747,10 +743,10 @@ update_x-ui() {
     fi
 
     # Run database schema migrations before restarting the service.
-    echo -e "${green}Migrating database...${plain}"
+    echo -e "${green}正在迁移数据库...${plain}"
     if ! "${xui_folder}/x-ui" migrate; then
         if [[ -s "${update_work_dir}/x-ui.prev" ]]; then
-            echo -e "${yellow}Migration failed, restoring previous x-ui binary...${plain}"
+            echo -e "${yellow}数据库迁移失败，正在回滚至升级前的 x-ui 主程序...${plain}"
             cp -f "${update_work_dir}/x-ui.prev" "${xui_folder}/x-ui"
             chmod +x "${xui_folder}/x-ui"
             if [[ $release == "alpine" ]]; then
@@ -764,18 +760,18 @@ update_x-ui() {
         if [[ $release == "alpine" ]]; then
             rm -f "${xui_rc_temp}"
         fi
-        _fail "ERROR: Database migration failed; previous binary was restored."
+        _fail "错误：数据库迁移失败，已恢复旧版主程序。"
     fi
     setup_fail2ban
 
     cd "${xui_folder}" || true
 
     if [[ $release == "alpine" ]]; then
-        echo -e "${green}Installing startup unit x-ui.rc...${plain}"
+        echo -e "${green}正在安装 OpenRC 启动脚本 x-ui.rc...${plain}"
         mv -f "${xui_rc_temp}" /etc/init.d/x-ui
         if [[ $? -ne 0 ]]; then
             rm -f "${xui_rc_temp}"
-            _fail "ERROR: Failed to install startup unit x-ui.rc"
+            _fail "错误：安装启动脚本 x-ui.rc 失败"
         fi
         chmod +x /etc/init.d/x-ui > /dev/null 2>&1
         chown root:root /etc/init.d/x-ui > /dev/null 2>&1
@@ -784,7 +780,7 @@ update_x-ui() {
     else
         service_installed=false
         if [ -f "${src_dir}/x-ui.service" ]; then
-            echo -e "${green}Installing systemd unit...${plain}"
+            echo -e "${green}正在安装 systemd 服务单元...${plain}"
             if _install_xui_service_unit "${src_dir}/x-ui.service" "false"; then
                 service_installed=true
             fi
@@ -792,7 +788,7 @@ update_x-ui() {
             case "${release}" in
                 ubuntu | debian | armbian)
                     if [ -f "${src_dir}/x-ui.service.debian" ]; then
-                        echo -e "${green}Installing debian-like systemd unit...${plain}"
+                        echo -e "${green}正在安装 Debian/Ubuntu systemd 服务单元...${plain}"
                         if _install_xui_service_unit "${src_dir}/x-ui.service.debian" "false"; then
                             service_installed=true
                         fi
@@ -800,7 +796,7 @@ update_x-ui() {
                     ;;
                 arch | manjaro | parch)
                     if [ -f "${src_dir}/x-ui.service.arch" ]; then
-                        echo -e "${green}Installing arch-like systemd unit...${plain}"
+                        echo -e "${green}正在安装 Arch systemd 服务单元...${plain}"
                         if _install_xui_service_unit "${src_dir}/x-ui.service.arch" "false"; then
                             service_installed=true
                         fi
@@ -808,7 +804,7 @@ update_x-ui() {
                     ;;
                 *)
                     if [ -f "${src_dir}/x-ui.service.rhel" ]; then
-                        echo -e "${green}Installing rhel-like systemd unit...${plain}"
+                        echo -e "${green}正在安装 RHEL/CentOS systemd 服务单元...${plain}"
                         if _install_xui_service_unit "${src_dir}/x-ui.service.rhel" "false"; then
                             service_installed=true
                         fi
@@ -820,7 +816,7 @@ update_x-ui() {
         # If archive omitted unit files, refresh sandbox drop-in and keep existing unit intact.
         if [ "$service_installed" = false ]; then
             if [ -f "${xui_service}/x-ui.service" ]; then
-                echo -e "${yellow}Using existing ${xui_service}/x-ui.service and refreshing sandbox drop-in...${plain}"
+                echo -e "${yellow}继续使用现有 ${xui_service}/x-ui.service 并刷新沙箱 drop-in 配置...${plain}"
                 _xui_service_write_paths_dropin || true
             else
                 case "${release}" in
@@ -835,7 +831,7 @@ update_x-ui() {
                         ;;
                 esac
                 if ! _install_xui_service_unit "$service_unit_url" "true"; then
-                    _fail "ERROR: Failed to install x-ui.service"
+                    _fail "错误：安装 x-ui.service 失败"
                 fi
             fi
         fi
@@ -846,13 +842,13 @@ update_x-ui() {
         systemctl enable x-ui > /dev/null 2>&1
         systemctl start x-ui > /dev/null 2>&1
         if ! systemctl is-active --quiet x-ui; then
-            _fail "ERROR: x-ui service failed to start after update"
+            _fail "错误：升级后 x-ui 服务启动失败"
         fi
     fi
 
     config_after_update
 
-    echo -e "${green}X-Sail ${tag_version}${plain} updating finished, it is running now..."
+    echo -e "${green}X-Sail ${tag_version}${plain} 已升级完成并正在运行！"
     echo -e ""
     echo -e "┌───────────────────────────────────────────────────────┐
 │  ${blue}X-Sail (x-ui) 控制菜单命令:${plain}                           │
@@ -870,7 +866,7 @@ update_x-ui() {
 └───────────────────────────────────────────────────────┘"
 }
 
-echo -e "${green}Running X-Sail updater (${xsail_repo})...${plain}"
+echo -e "${green}正在启动 X-Sail 升级脚本（${xsail_repo}）...${plain}"
 require_writable_update_paths
 install_base
 update_x-ui "$1"
