@@ -248,7 +248,7 @@ config_after_update() {
     echo -e "${green}═══════════════════════════════════════════${plain}"
     if [[ -z "$existing_cert" ]]; then
         echo -e "${yellow}当前未配置 SSL 证书，面板使用 HTTP 访问。${plain}"
-        echo -e "${yellow}可运行 'x-ui' 并选择「SSL 证书管理」随时配置证书。${plain}"
+        echo -e "${yellow}可运行 'x-sail' 并选择「SSL 证书管理」随时配置证书。${plain}"
     fi
 
     if [[ "$panel_needs_restart" -eq 1 ]]; then
@@ -259,12 +259,14 @@ config_after_update() {
 
 # Delegate only to releases that can honor and persist the administrator's choice.
 setup_fail2ban() {
-    if [[ ! -x /usr/bin/x-ui ]] || ! grep -Fq 'setup_fail2ban_for_lifecycle()' /usr/bin/x-ui; then
+    local cli="/usr/bin/x-sail"
+    [[ -x "$cli" ]] || cli="/usr/bin/x-ui"
+    if [[ ! -x "$cli" ]] || ! grep -Fq 'setup_fail2ban_for_lifecycle()' "$cli"; then
         echo -e "${yellow}当前版本不支持持久化 IP 限制策略，已跳过自动配置。${plain}"
         return 0
     fi
-    if ! /usr/bin/x-ui setup-fail2ban update; then
-        echo -e "${yellow}Fail2ban 配置未完成，可稍后在 x-ui 菜单「IP 限制管理」中检查。${plain}"
+    if ! "$cli" setup-fail2ban update; then
+        echo -e "${yellow}Fail2ban 配置未完成，可稍后在 x-sail 菜单「IP 限制管理」中检查。${plain}"
     fi
     return 0
 }
@@ -275,7 +277,7 @@ require_writable_update_paths() {
         [[ -n "$dir" && -d "$dir" ]] || continue
         probe="${dir}/.x-ui-write-test.$$"
         if ! : > "$probe" 2> /dev/null; then
-            _fail "错误：当前进程无法写入 ${dir}（可能处于只读挂载、不可变属性或 systemd 沙箱内）。请在面板页面升级（使用 systemd-run）或在终端执行 'x-ui update'。"
+            _fail "错误：当前进程无法写入 ${dir}（可能处于只读挂载、不可变属性或 systemd 沙箱内）。请在面板页面升级（使用 systemd-run）或在终端执行 'x-sail update'。"
         fi
         rm -f "$probe"
     done
@@ -714,25 +716,29 @@ update_x-ui() {
         chmod +x "${xui_folder}/ops/"*.sh > /dev/null 2>&1 || true
     fi
 
-    # Install matching x-ui.sh CLI menu script (prefer latest main x-ui.sh, fall back to bundled).
+    # Install matching x-sail.sh CLI menu script (prefer latest main x-sail.sh, fall back to bundled x-sail.sh / x-ui.sh).
     local xui_script_src=""
-    local xui_script_dl="${update_work_dir}/x-ui.sh.dl"
+    local xui_script_dl="${update_work_dir}/x-sail.sh.dl"
     local xui_script_code=""
-    xui_script_code=$(${curl_bin} -sL --connect-timeout 10 --max-time 30 -o "${xui_script_dl}" -w '%{http_code}' "https://raw.githubusercontent.com/${xsail_repo}/main/x-ui.sh" 2> /dev/null || true)
+    xui_script_code=$(${curl_bin} -sL --connect-timeout 10 --max-time 30 -o "${xui_script_dl}" -w '%{http_code}' "https://raw.githubusercontent.com/${xsail_repo}/main/x-sail.sh" 2> /dev/null || true)
     if [[ "${xui_script_code}" == "200" && -s "${xui_script_dl}" ]]; then
         xui_script_src="${xui_script_dl}"
+    elif [[ -s "${src_dir}/x-sail.sh" ]]; then
+        xui_script_src="${src_dir}/x-sail.sh"
     elif [[ -s "${src_dir}/x-ui.sh" ]]; then
         xui_script_src="${src_dir}/x-ui.sh"
     fi
     if [[ -n "${xui_script_src}" ]]; then
-        echo -e "${green}正在更新 x-ui.sh 管理菜单脚本...${plain}"
-        cp -f "${xui_script_src}" "${xui_folder}/x-ui.sh"
-        local xui_script_temp="/usr/bin/x-ui-temp.$$"
-        if ! cp -f "${xui_script_src}" "${xui_script_temp}" || ! mv -f "${xui_script_temp}" /usr/bin/x-ui; then
+        echo -e "${green}正在更新 x-sail.sh 管理菜单脚本...${plain}"
+        cp -f "${xui_script_src}" "${xui_folder}/x-sail.sh"
+        ln -sf x-sail.sh "${xui_folder}/x-ui.sh" 2> /dev/null || true
+        local xui_script_temp="/usr/bin/x-sail-temp.$$"
+        if ! cp -f "${xui_script_src}" "${xui_script_temp}" || ! mv -f "${xui_script_temp}" /usr/bin/x-sail; then
             rm -f "${xui_script_temp}"
-            _fail "错误：安装 /usr/bin/x-ui 脚本失败"
+            _fail "错误：安装 /usr/bin/x-sail 脚本失败"
         fi
-        chmod +x "${xui_folder}/x-ui.sh" /usr/bin/x-ui > /dev/null 2>&1
+        chmod +x "${xui_folder}/x-sail.sh" /usr/bin/x-sail > /dev/null 2>&1
+        ln -sf /usr/bin/x-sail /usr/bin/x-ui > /dev/null 2>&1 || true
     fi
 
     mkdir -p /var/log/x-ui > /dev/null 2>&1
@@ -851,18 +857,18 @@ update_x-ui() {
     echo -e "${green}X-Sail ${tag_version}${plain} 已升级完成并正在运行！"
     echo -e ""
     echo -e "┌───────────────────────────────────────────────────────┐
-│  ${blue}X-Sail (x-ui) 控制菜单命令:${plain}                           │
+│  ${blue}X-Sail 常用管理命令（兼容 x-ui 命令）：${plain}               │
 │                                                       │
-│  ${blue}x-ui${plain}              - 打开管理菜单                      │
-│  ${blue}x-ui start${plain}        - 启动面板                          │
-│  ${blue}x-ui stop${plain}         - 停止面板                          │
-│  ${blue}x-ui restart${plain}      - 重启面板                          │
-│  ${blue}x-ui status${plain}       - 查看运行状态                      │
-│  ${blue}x-ui settings${plain}     - 查看当前面板设置                  │
-│  ${blue}x-ui log${plain}          - 查看运行日志                      │
-│  ${blue}x-ui update${plain}       - 从 ${xsail_repo} 更新 │
-│  ${blue}x-ui legacy${plain}       - 安装指定版本                      │
-│  ${blue}x-ui uninstall${plain}    - 卸载面板                          │
+│  ${blue}x-sail${plain}              - 打开管理菜单                    │
+│  ${blue}x-sail start${plain}        - 启动面板                        │
+│  ${blue}x-sail stop${plain}         - 停止面板                        │
+│  ${blue}x-sail restart${plain}      - 重启面板                        │
+│  ${blue}x-sail status${plain}       - 查看运行状态                    │
+│  ${blue}x-sail settings${plain}     - 查看当前面板设置                │
+│  ${blue}x-sail log${plain}          - 查看运行日志                    │
+│  ${blue}x-sail update${plain}       - 从 ${xsail_repo} 更新 │
+│  ${blue}x-sail legacy${plain}       - 安装指定版本                    │
+│  ${blue}x-sail uninstall${plain}    - 卸载面板                        │
 └───────────────────────────────────────────────────────┘"
 }
 

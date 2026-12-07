@@ -26,7 +26,7 @@ plain='\033[0m'
 xui_folder="${XUI_MAIN_FOLDER:=/usr/local/x-ui}"
 xui_service="${XUI_SERVICE:=/etc/systemd/system}"
 xsail_repo="${XSAIL_REPO:=tianyou-lab/x-sail-dist}"
-CRED_FILE="${CRED_FILE:-/root/x-panel-credentials.txt}"
+CRED_FILE="${CRED_FILE:-/root/x-sail-credentials.txt}"
 GH_TOKEN="${TOKEN:-${GH_TOKEN:-}}"
 
 # 兼容旧版 X-Sail 安装脚本环境变量
@@ -905,7 +905,7 @@ prompt_or_default() {
 write_install_result() {
     local u="$1" p="$2" port="$3" wbp="$4" scheme="$5" host="$6" token="$7" dbtype="$8"
     local result_file="/etc/x-ui/install-result.env"
-    local cred_file="${CRED_FILE:-/root/x-panel-credentials.txt}"
+    local cred_file="${CRED_FILE:-/root/x-sail-credentials.txt}"
     local url_host="${host:-SERVER_IP_UNKNOWN}"
     local clean_wbp="${wbp#/}"
     install -d -m 700 /etc/x-ui 2> /dev/null
@@ -948,7 +948,7 @@ API Token: ${token}
 ========================================
 1. 请妥善保管此文件（权限 600，仅 root 可读）
 2. 首次登录后建议及时修改密码
-3. 如忘记凭据，可执行 x-ui 菜单重置
+3. 如忘记凭据，可执行 x-sail 菜单重置
 4. 查看凭据命令: cat ${cred_file}
 ========================================
 CREDEOF
@@ -1342,7 +1342,7 @@ setup_ssl_certificate() {
 
     if [ $? -ne 0 ]; then
         echo -e "${yellow}为 ${domain} 签发证书失败${plain}"
-        echo -e "${yellow}请确认 80 端口已放行，稍后可通过运行 x-ui 菜单重新申请${plain}"
+        echo -e "${yellow}请确认 80 端口已放行，稍后可通过运行 x-sail 菜单重新申请${plain}"
         rm -rf ~/.acme.sh/${domain} ~/.acme.sh/${domain}_ecc 2> /dev/null
         rm -rf "$certPath" 2> /dev/null
         return 1
@@ -1699,7 +1699,7 @@ prompt_and_setup_ssl() {
                     SSL_HOST="${server_ip}"
                 fi
             else
-                echo -e "${red}域名 SSL 证书配置失败，面板仍可通过 HTTP 访问，稍后可运行 x-ui 菜单重新申请。${plain}"
+                echo -e "${red}域名 SSL 证书配置失败，面板仍可通过 HTTP 访问，稍后可运行 x-sail 菜单重新申请。${plain}"
                 SSL_SCHEME="http"
                 SSL_HOST="${server_ip}"
             fi
@@ -1725,12 +1725,12 @@ prompt_and_setup_ssl() {
 
             local ipv6_addr
             if ! ip_ssl_ipv4 "$server_ip"; then
-                echo -e "${red}✗ IP 证书配置失败：公网 IPv4 地址无效，稍后可在 x-ui 菜单中重新申请。${plain}"
+                echo -e "${red}✗ IP 证书配置失败：公网 IPv4 地址无效，稍后可在 x-sail 菜单中重新申请。${plain}"
                 SSL_SCHEME="http"
                 SSL_HOST="${server_ip}"
             elif ! ipv6_addr=$(ip_ssl_select_ipv6 "$((1 - NONINTERACTIVE))" "${XUI_SSL_IPV6:-}"); then
                 # A refused address neither shrinks the requested certificate nor aborts the install.
-                echo -e "${red}✗ IP 证书配置失败：请修正 XUI_SSL_IPV6 后在 x-ui 菜单中重新申请。${plain}"
+                echo -e "${red}✗ IP 证书配置失败：请修正 XUI_SSL_IPV6 后在 x-sail 菜单中重新申请。${plain}"
                 SSL_SCHEME="http"
                 SSL_HOST="${server_ip}"
             else
@@ -1806,7 +1806,7 @@ prompt_and_setup_ssl() {
         4)
             echo ""
             echo -e "${yellow}⚠ 已选择跳过 SSL，面板将以纯 HTTP 方式运行。${plain}"
-            echo -e "${yellow}建议后续在面板设置中上传证书、运行 x-ui 菜单 20 申请证书，或前置 Nginx/Caddy 反代。${plain}"
+            echo -e "${yellow}建议后续在面板设置中上传证书、运行 x-sail 菜单 20 申请证书，或前置 Nginx/Caddy 反代。${plain}"
             echo ""
 
             SSL_SCHEME="http"
@@ -2080,7 +2080,7 @@ EOF
             if [[ "$SSL_SCHEME" == "https" ]]; then
                 echo -e "${green}✓ SSL 证书已启用并自动配置续期${plain}"
             else
-                echo -e "${yellow}⚠ 当前为 HTTP 访问模式；如需 HTTPS，可运行 x-ui 菜单 20 或在面板设置中配置证书。${plain}"
+                echo -e "${yellow}⚠ 当前为 HTTP 访问模式；如需 HTTPS，可运行 x-sail 菜单 20 或在面板设置中配置证书。${plain}"
             fi
 
             if [[ "$db_choice" == "2" ]]; then
@@ -2199,12 +2199,14 @@ load_xui_env() {
 
 # Delegate only to releases that can honor and persist the administrator's choice.
 setup_fail2ban() {
-    if [[ ! -x /usr/bin/x-ui ]] || ! grep -Fq 'setup_fail2ban_for_lifecycle()' /usr/bin/x-ui; then
+    local cli="/usr/bin/x-sail"
+    [[ -x "$cli" ]] || cli="/usr/bin/x-ui"
+    if [[ ! -x "$cli" ]] || ! grep -Fq 'setup_fail2ban_for_lifecycle()' "$cli"; then
         echo -e "${yellow}当前版本不支持持久化 IP 限制策略，已跳过自动配置。${plain}"
         return 0
     fi
-    if ! /usr/bin/x-ui setup-fail2ban "${1:-install}"; then
-        echo -e "${yellow}Fail2ban 配置未完成，可稍后在 x-ui 菜单「IP 限制管理」中检查。${plain}"
+    if ! "$cli" setup-fail2ban "${1:-install}"; then
+        echo -e "${yellow}Fail2ban 配置未完成，可稍后在 x-sail 菜单「IP 限制管理」中检查。${plain}"
     fi
     return 0
 }
@@ -2550,20 +2552,22 @@ install_x-ui() {
         exit 1
     fi
 
-    # 优先获取仓库最新中文版 x-ui.sh，不可达时回退使用安装包内置的 x-ui.sh
-    local xui_script_temp="/usr/bin/x-ui-temp.$$"
+    # 优先获取仓库最新中文版 x-sail.sh，不可达时回退使用安装包内置的 x-sail.sh / x-ui.sh
+    local xui_script_temp="/usr/bin/x-sail-temp.$$"
     rm -f "${xui_script_temp}"
-    if ! curl -fsSL --connect-timeout 10 --max-time 30 -o "${xui_script_temp}" "https://raw.githubusercontent.com/${xsail_repo}/main/x-ui.sh" 2> /dev/null || [[ ! -s "${xui_script_temp}" ]]; then
+    if ! curl -fsSL --connect-timeout 10 --max-time 30 -o "${xui_script_temp}" "https://raw.githubusercontent.com/${xsail_repo}/main/x-sail.sh" 2> /dev/null || [[ ! -s "${xui_script_temp}" ]]; then
         rm -f "${xui_script_temp}"
-        if [[ -s "${src_dir}/x-ui.sh" ]]; then
+        if [[ -s "${src_dir}/x-sail.sh" ]]; then
+            cp -f "${src_dir}/x-sail.sh" "${xui_script_temp}"
+        elif [[ -s "${src_dir}/x-ui.sh" ]]; then
             cp -f "${src_dir}/x-ui.sh" "${xui_script_temp}"
         else
-            curl -fLRo "${xui_script_temp}" "https://raw.githubusercontent.com/${xsail_repo}/${script_ref}/x-ui.sh"
+            curl -fLRo "${xui_script_temp}" "https://raw.githubusercontent.com/${xsail_repo}/${script_ref}/x-sail.sh"
         fi
     fi
     if [[ ! -s "${xui_script_temp}" ]]; then
         rm -f "${xui_script_temp}"
-        echo -e "${red}准备 x-ui.sh 管理脚本失败${plain}"
+        echo -e "${red}准备 x-sail.sh 管理脚本失败${plain}"
         exit 1
     fi
 
@@ -2590,7 +2594,8 @@ install_x-ui() {
 
     mkdir -p "${xui_folder}"
     cp -a "${src_dir}/." "${xui_folder}/"
-    cp -f "${xui_script_temp}" "${xui_folder}/x-ui.sh" 2> /dev/null || true
+    cp -f "${xui_script_temp}" "${xui_folder}/x-sail.sh" 2> /dev/null || true
+    ln -sf x-sail.sh "${xui_folder}/x-ui.sh" 2> /dev/null || true
     cd "${xui_folder}" || exit 1
     if [[ ! -s x-ui ]]; then
         rm -f "${xui_script_temp}"
@@ -2598,7 +2603,7 @@ install_x-ui() {
         exit 1
     fi
     chmod +x x-ui
-    [[ -f x-ui.sh ]] && chmod +x x-ui.sh
+    [[ -f x-sail.sh ]] && chmod +x x-sail.sh
     [[ -d ops ]] && chmod +x ops/*.sh > /dev/null 2>&1 || true
 
     # Check the system's architecture and rename the file accordingly.
@@ -2643,14 +2648,15 @@ install_x-ui() {
     rm -f bin/tuic-server bin/tuic-server-* > /dev/null 2>&1 || true
     rm -rf bin/tuic > /dev/null 2>&1 || true
 
-    # Update x-ui cli and set permission
-    mv -f "${xui_script_temp}" /usr/bin/x-ui
+    # Install x-sail CLI and keep /usr/bin/x-ui symlink for backward compatibility
+    mv -f "${xui_script_temp}" /usr/bin/x-sail
     if [[ $? -ne 0 ]]; then
         rm -f "${xui_script_temp}"
-        echo -e "${red}安装 /usr/bin/x-ui 管理脚本失败${plain}"
+        echo -e "${red}安装 /usr/bin/x-sail 管理脚本失败${plain}"
         exit 1
     fi
-    chmod +x /usr/bin/x-ui
+    chmod +x /usr/bin/x-sail
+    ln -sf /usr/bin/x-sail /usr/bin/x-ui
     mkdir -p /var/log/x-ui
     echo -e "${green}[4/6] 初始化面板参数、凭据与 SSL 证书...${plain}"
     config_after_install
@@ -2777,22 +2783,22 @@ install_x-ui() {
     echo -e "${green}X-Sail ${tag_version}${plain} 已安装完成并成功启动！"
     echo -e ""
     echo -e "┌───────────────────────────────────────────────────────┐
-│  ${blue}X-Sail (x-ui) 常用管理命令：${plain}                           │
+│  ${blue}X-Sail 常用管理命令（兼容 x-ui 命令）：${plain}               │
 │                                                       │
-│  ${blue}x-ui${plain}              - 打开中文交互式管理菜单            │
-│  ${blue}x-ui start${plain}        - 启动面板                          │
-│  ${blue}x-ui stop${plain}         - 停止面板                          │
-│  ${blue}x-ui restart${plain}      - 重启面板                          │
-│  ${blue}x-ui status${plain}       - 查看运行状态                      │
-│  ${blue}x-ui settings${plain}     - 查看当前面板配置与地址            │
-│  ${blue}x-ui enable${plain}       - 启用开机自启                      │
-│  ${blue}x-ui disable${plain}      - 禁用开机自启                      │
-│  ${blue}x-ui log${plain}          - 查看面板日志                      │
-│  ${blue}x-ui banlog${plain}       - 查看 Fail2ban 封禁日志            │
-│  ${blue}x-ui update${plain}       - 一键升级至最新版本                │
-│  ${blue}x-ui legacy${plain}       - 安装指定历史版本                  │
-│  ${blue}x-ui install${plain}      - 重新安装                          │
-│  ${blue}x-ui uninstall${plain}    - 卸载面板                          │
+│  ${blue}x-sail${plain}              - 打开中文交互式管理菜单          │
+│  ${blue}x-sail start${plain}        - 启动面板                        │
+│  ${blue}x-sail stop${plain}         - 停止面板                        │
+│  ${blue}x-sail restart${plain}      - 重启面板                        │
+│  ${blue}x-sail status${plain}       - 查看运行状态                    │
+│  ${blue}x-sail settings${plain}     - 查看当前面板配置与地址          │
+│  ${blue}x-sail enable${plain}       - 启用开机自启                    │
+│  ${blue}x-sail disable${plain}      - 禁用开机自启                    │
+│  ${blue}x-sail log${plain}          - 查看面板日志                    │
+│  ${blue}x-sail banlog${plain}       - 查看 Fail2ban 封禁日志          │
+│  ${blue}x-sail update${plain}       - 一键升级至最新版本              │
+│  ${blue}x-sail legacy${plain}       - 安装指定历史版本                │
+│  ${blue}x-sail install${plain}      - 重新安装                        │
+│  ${blue}x-sail uninstall${plain}    - 卸载面板                        │
 └───────────────────────────────────────────────────────┘"
 }
 

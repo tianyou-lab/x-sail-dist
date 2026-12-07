@@ -823,11 +823,11 @@ update_dev() {
 replace_xui_script() {
     local url="$1"
     local use_if_modified_since="$2"
-    local temp_file="/usr/bin/x-ui-temp.$$"
+    local temp_file="/usr/bin/x-sail-temp.$$"
 
     rm -f "$temp_file"
     if [[ "$use_if_modified_since" == "true" ]]; then
-        curl -fLRo "$temp_file" -z /usr/bin/x-ui "$url"
+        curl -fLRo "$temp_file" -z /usr/bin/x-sail "$url"
     else
         curl -fLRo "$temp_file" "$url"
     fi
@@ -838,20 +838,21 @@ replace_xui_script() {
 
     if [[ ! -s "$temp_file" ]]; then
         rm -f "$temp_file"
-        # -z above means "not modified since /usr/bin/x-ui" rather than a
+        # -z above means "not modified since /usr/bin/x-sail" rather than a
         # real failure, so an empty download here is success, not an error.
         [[ "$use_if_modified_since" == "true" ]] && return 0
         return 1
     fi
 
-    mv -f "$temp_file" /usr/bin/x-ui
+    mv -f "$temp_file" /usr/bin/x-sail
     if [[ $? != 0 ]]; then
         rm -f "$temp_file"
         return 1
     fi
-    # The move already landed the new script; a transient chmod failure here
-    # shouldn't make callers think the whole replace failed.
-    chmod +x /usr/bin/x-ui
+    chmod +x /usr/bin/x-sail
+    ln -sf /usr/bin/x-sail /usr/bin/x-ui
+    cp -f /usr/bin/x-sail "${xui_folder}/x-sail.sh" 2> /dev/null || true
+    chmod +x "${xui_folder}/x-sail.sh" 2> /dev/null || true
     return 0
 }
 
@@ -860,17 +861,17 @@ replace_xui_script() {
 installed_script_url() {
     local ver
     ver=$("${xui_folder}/x-ui" -v 2> /dev/null | tr -d '[:space:]')
-    if [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && curl -fsIL -o /dev/null "https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/v${ver}/x-ui.sh"; then
-        echo "https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/v${ver}/x-ui.sh"
+    if [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && curl -fsIL -o /dev/null "https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/v${ver}/x-sail.sh"; then
+        echo "https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/v${ver}/x-sail.sh"
     else
-        echo -e "${yellow}未找到 v${ver:-unknown} 对应标签的 x-ui.sh，将使用 main 分支${plain}" >&2
-        echo "https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/x-ui.sh"
+        echo -e "${yellow}未找到 v${ver:-unknown} 对应标签的 x-sail.sh，将使用 main 分支${plain}" >&2
+        echo "https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/x-sail.sh"
     fi
 }
 
 update_menu() {
     echo -e "${yellow}正在更新管理菜单...${plain}"
-    confirm "此操作将把 x-ui 管理菜单脚本更新至最新版本，是否继续？" "y"
+    confirm "此操作将把 x-sail 管理菜单脚本更新至最新版本，是否继续？" "y"
     if [[ $? != 0 ]]; then
         LOGE "已取消"
         if [[ $# == 0 ]]; then
@@ -880,8 +881,7 @@ update_menu() {
     fi
 
     if replace_xui_script "$(installed_script_url)" "false"; then
-        chmod +x ${xui_folder}/x-ui.sh 2> /dev/null || true
-        echo -e "${green}管理菜单更新成功，请重新运行 x-ui。${plain}"
+        echo -e "${green}管理菜单更新成功，请重新运行 x-sail。${plain}"
         exit 0
     else
         echo -e "${red}管理菜单更新失败。${plain}"
@@ -904,7 +904,7 @@ legacy_version() {
 
 # Function to handle the deletion of the script file
 delete_script() {
-    rm "$0" # Remove the script file itself
+    rm -f /usr/bin/x-sail /usr/bin/x-ui "$0" 2> /dev/null || true
     exit 1
 }
 
@@ -1578,7 +1578,7 @@ enable_bbr() {
 
 update_shell() {
     if replace_xui_script "$(installed_script_url)" "true"; then
-        LOGI "脚本更新成功，请重新运行 x-ui"
+        LOGI "脚本更新成功，请重新运行 x-sail"
         before_show_menu
     else
         echo ""
@@ -4246,19 +4246,19 @@ migrate_db() {
     [[ -z "$input" ]] && input="$default_db"
 
     if [[ ! -x "$bin" ]]; then
-        LOGE "未找到 x-ui 主程序：${bin}，请确认面板已安装。"
+        LOGE "未找到 X-Sail 主程序：${bin}，请确认面板已安装。"
         return 1
     fi
 
     if ! "$bin" migrate-db -h 2>&1 | grep -q -- '-dump'; then
-        LOGE "当前 x-ui 版本暂不支持 .db <-> .dump 转换。"
-        LOGE "请先升级面板（x-ui update）。"
+        LOGE "当前 X-Sail 版本暂不支持 .db <-> .dump 转换。"
+        LOGE "请先升级面板（x-sail update）。"
         return 1
     fi
 
     if [[ ! -f "$input" ]]; then
         LOGE "未找到输入文件：${input}"
-        echo -e "用法：${green}x-ui migrateDB [file.db|file.dump] [output]${plain}"
+        echo -e "用法：${green}x-sail migrateDB [file.db|file.dump] [output]${plain}"
         return 1
     fi
 
@@ -4296,7 +4296,7 @@ migrate_db() {
         [[ -z "$output" ]] && output="${input%.*}.db"
         if [[ "$output" == "$default_db" ]] && check_status > /dev/null 2>&1; then
             LOGE "面板运行期间拒绝覆盖正在使用的数据库（${default_db}）。"
-            LOGE "请先停止面板（x-ui stop）或指定其他输出路径。"
+            LOGE "请先停止面板（x-sail stop）或指定其他输出路径。"
             return 1
         fi
         if [[ -f "$output" ]]; then
@@ -4327,27 +4327,27 @@ migrate_db_prompt() {
 
 show_usage() {
     echo -e "┌────────────────────────────────────────────────────────────────┐
-│  ${blue}X-Sail 面板管理命令用法 (子命令):${plain}                             │
+│  ${blue}X-Sail 面板管理命令用法 (兼容 x-ui 命令):${plain}                      │
 │                                                                │
-│  ${blue}x-ui${plain}                       - 进入交互式中文管理菜单            │
-│  ${blue}x-ui start${plain}                 - 启动面板                         │
-│  ${blue}x-ui stop${plain}                  - 停止面板                         │
-│  ${blue}x-ui restart${plain}               - 重启面板                         │
-│  ${blue}x-ui restart-xray${plain}          - 重启 Xray                        │
-│  ${blue}x-ui status${plain}                - 查看运行状态                     │
-│  ${blue}x-ui settings${plain}              - 查看当前配置信息                 │
-│  ${blue}x-ui enable${plain}                - 启用开机自启                     │
-│  ${blue}x-ui disable${plain}               - 禁用开机自启                     │
-│  ${blue}x-ui log${plain}                   - 查看日志                         │
-│  ${blue}x-ui banlog${plain}                - 查看 Fail2ban 封禁日志           │
-│  ${blue}x-ui update${plain}                - 更新面板                         │
-│  ${blue}x-ui update-dev${plain}            - 更新至 Dev 最新提交版            │
-│  ${blue}x-ui update-all-geofiles${plain}   - 更新全部 Geo 规则文件            │
-│  ${blue}x-ui migrateDB [file]${plain}      - 转换 SQLite .db <-> .dump        │
-│  ${blue}x-ui pgclient [ver]${plain}        - 升级 pg_dump/pg_restore 工具     │
-│  ${blue}x-ui legacy${plain}                - 安装指定历史版本                 │
-│  ${blue}x-ui install${plain}               - 安装面板                         │
-│  ${blue}x-ui uninstall${plain}             - 卸载面板                         │
+│  ${blue}x-sail${plain}                     - 进入交互式中文管理菜单            │
+│  ${blue}x-sail start${plain}               - 启动面板                         │
+│  ${blue}x-sail stop${plain}                - 停止面板                         │
+│  ${blue}x-sail restart${plain}             - 重启面板                         │
+│  ${blue}x-sail restart-xray${plain}        - 重启 Xray                        │
+│  ${blue}x-sail status${plain}              - 查看运行状态                     │
+│  ${blue}x-sail settings${plain}            - 查看当前配置信息                 │
+│  ${blue}x-sail enable${plain}              - 启用开机自启                     │
+│  ${blue}x-sail disable${plain}             - 禁用开机自启                     │
+│  ${blue}x-sail log${plain}                 - 查看日志                         │
+│  ${blue}x-sail banlog${plain}              - 查看 Fail2ban 封禁日志           │
+│  ${blue}x-sail update${plain}              - 更新面板                         │
+│  ${blue}x-sail update-dev${plain}          - 更新至 Dev 最新提交版            │
+│  ${blue}x-sail update-all-geofiles${plain} - 更新全部 Geo 规则文件            │
+│  ${blue}x-sail migrateDB [file]${plain}    - 转换 SQLite .db <-> .dump        │
+│  ${blue}x-sail pgclient [ver]${plain}      - 升级 pg_dump/pg_restore 工具     │
+│  ${blue}x-sail legacy${plain}              - 安装指定历史版本                 │
+│  ${blue}x-sail install${plain}             - 安装面板                         │
+│  ${blue}x-sail uninstall${plain}           - 卸载面板                         │
 └────────────────────────────────────────────────────────────────┘"
 }
 
