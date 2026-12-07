@@ -754,6 +754,126 @@ acme_listen_flag() {
     fi
 }
 
+# Detect Let's Encrypt ACME rate limit errors from acme.sh output.
+acme_output_is_rate_limited() {
+    local log_file="$1"
+    [[ -f "$log_file" ]] && grep -Eiq \
+        'urn:ietf:params:acme:error:rateLimited|rateLimited|too many (certificates|failed authorizations|new orders|registrations)|"status":[[:space:]]*429|HTTP/[0-9.]+[[:space:]]+429' \
+        "$log_file"
+}
+
+# Resolve an email address for ZeroSSL ACME EAB account registration.
+acme_resolve_zerossl_email() {
+    local domain="$1"
+    if [[ -n "${XUI_ACME_EMAIL:-}" ]]; then
+        printf '%s' "${XUI_ACME_EMAIL}"
+        return 0
+    fi
+    local account_conf="$HOME/.acme.sh/account.conf"
+    if [[ -f "$account_conf" ]]; then
+        local saved=""
+        saved=$(awk -F= '/^[[:space:]]*ACCOUNT_EMAIL=/{val=$2; gsub(/^["'\'']|["'\'']$/, "", val); print val; exit}' "$account_conf" 2> /dev/null)
+        if [[ -n "$saved" && "$saved" == *@* ]]; then
+            printf '%s' "$saved"
+            return 0
+        fi
+    fi
+    printf 'admin@%s' "${domain#\*.}"
+}
+
+# Issue a domain certificate via Let's Encrypt first; if Let's Encrypt rejects
+# due to rate limits (HTTP 429 / urn:ietf:params:acme:error:rateLimited),
+# automatically switch to ZeroSSL, register an ACME account, and retry.
+# Usage: acme_issue_domain_with_fallback <primary_domain> <acme_issue_args...>
+acme_issue_domain_with_fallback() {
+    local primary_domain="$1"
+    shift
+    local acme="$HOME/.acme.sh/acme.sh"
+    local issue_log
+    issue_log="$(mktemp "${TMPDIR:-/tmp}/xsail-acme-issue.XXXXXX")"
+
+    local args=("$@")
+    local has_alpn=0
+    local arg
+    for arg in "${args[@]}"; do
+        if [[ "$arg" == "--alpn" ]]; then
+            has_alpn=1
+            break
+        fi
+    done
+
+    local rc=0
+    if [[ "${XUI_ACME_SERVER:-}" == "zerossl" ]]; then
+        local zerossl_email
+        zerossl_email="$(acme_resolve_zerossl_email "$primary_domain")"
+        echo -e "${green}使用 ZeroSSL 账户 (${zerossl_email}) 签发证书（约 15~90 秒）...${plain}"
+        "$acme" --register-account -m "$zerossl_email" --server zerossl
+        "$acme" --issue "${args[@]}" --server zerossl 2>&1 | tee "$issue_log"
+        rc=${PIPESTATUS[0]}
+        rm -f "$issue_log"
+        return "$rc"
+    fi
+
+    "$acme" --set-default-ca --server letsencrypt --force > /dev/null 2>&1
+    [[ -n "${XUI_ACME_EMAIL:-}" ]] && "$acme" --register-account --server letsencrypt -m "${XUI_ACME_EMAIL}" > /dev/null 2>&1
+
+    "$acme" --issue "${args[@]}" --server letsencrypt 2>&1 | tee "$issue_log"
+    rc=${PIPESTATUS[0]}
+
+    if [[ $rc -eq 0 ]]; then
+        rm -f "$issue_log"
+        return 0
+    fi
+
+    if acme_output_is_rate_limited "$issue_log"; then
+        if [[ $has_alpn -eq 1 ]]; then
+            echo -e "${yellow}检测到 Let's Encrypt 触发频率限制（429），但当前为 443 端口 TLS-ALPN-01 模式，ZeroSSL 暂不支持 TLS-ALPN-01。${plain}"
+            if ! is_port_in_use 80; then
+                echo -e "${green}检测到 80 端口空闲，自动改用 80 端口 HTTP-01 并切换至 ZeroSSL 继续申请...${plain}"
+                local filtered=()
+                local skip_next=0
+                for arg in "${args[@]}"; do
+                    if [[ $skip_next -eq 1 ]]; then
+                        skip_next=0
+                        continue
+                    fi
+                    if [[ "$arg" == "--alpn" ]]; then
+                        continue
+                    fi
+                    if [[ "$arg" == "--tlsport" ]]; then
+                        skip_next=1
+                        continue
+                    fi
+                    filtered+=("$arg")
+                done
+                args=("${filtered[@]}" --standalone --httpport 80)
+            else
+                echo -e "${yellow}请释放 80 端口（HTTP-01）或使用 DNS-01 方式通过 ZeroSSL 申请，或等待 Let's Encrypt 限频解除后重试。${plain}"
+                rm -f "$issue_log"
+                return "$rc"
+            fi
+        else
+            echo -e "${yellow}检测到 Let's Encrypt 触发频率限制（该域名近期签发次数过多 / 429），自动切换至 ZeroSSL 继续申请...${plain}"
+        fi
+
+        rm -rf "$HOME/.acme.sh/${primary_domain}" "$HOME/.acme.sh/${primary_domain}_ecc" 2> /dev/null
+
+        local zerossl_email
+        zerossl_email="$(acme_resolve_zerossl_email "$primary_domain")"
+        echo -e "${green}正在使用 ${zerossl_email} 注册/校验 ZeroSSL 账户并签发证书（约 15~90 秒）...${plain}"
+        "$acme" --register-account -m "$zerossl_email" --server zerossl
+
+        "$acme" --issue "${args[@]}" --server zerossl 2>&1 | tee "$issue_log"
+        rc=${PIPESTATUS[0]}
+        if [[ $rc -eq 0 ]]; then
+            echo -e "${green}已通过 ZeroSSL 成功签发 ${primary_domain} 证书（后续自动续期将保持使用 ZeroSSL）！${plain}"
+        fi
+    fi
+
+    rm -f "$issue_log"
+    return "$rc"
+}
+
 # Port helpers
 is_port_in_use() {
     local port="$1"
@@ -1357,8 +1477,12 @@ setup_ssl_certificate() {
     echo -e "${green}正在为 ${domain} 申请 SSL 证书...${plain}"
     echo -e "${yellow}提示：请确保 80 端口已放行且外网可访问${plain}"
 
-    ~/.acme.sh/acme.sh --set-default-ca --server letsencrypt --force > /dev/null 2>&1
-    ~/.acme.sh/acme.sh --issue -d ${domain} $(acme_listen_flag) --standalone --httpport 80 --force
+    local listen_args=()
+    local listen_flag
+    listen_flag="$(acme_listen_flag)"
+    [[ -n "$listen_flag" ]] && listen_args+=("$listen_flag")
+
+    acme_issue_domain_with_fallback "${domain}" -d "${domain}" "${listen_args[@]}" --standalone --httpport 80 --force
 
     if [ $? -ne 0 ]; then
         echo -e "${yellow}为 ${domain} 签发证书失败${plain}"
@@ -1589,16 +1713,22 @@ ssl_cert_issue() {
     fi
 
     if [[ ${cert_exists} -eq 0 ]]; then
-        ~/.acme.sh/acme.sh --set-default-ca --server letsencrypt --force > /dev/null 2>&1
-        [[ -n "${XUI_ACME_EMAIL:-}" ]] && ~/.acme.sh/acme.sh --register-account -m "${XUI_ACME_EMAIL}" > /dev/null 2>&1
+        local listen_args=()
+        local listen_flag
+        listen_flag="$(acme_listen_flag)"
+        [[ -n "$listen_flag" ]] && listen_args+=("$listen_flag")
+
+        local issue_rc=0
         if [[ "$use_alpn" == "1" ]]; then
             echo -e "${green}正在通过 443 端口 (ALPN) 向 Let's Encrypt 申请证书（约 10~60 秒）...${plain}"
-            ~/.acme.sh/acme.sh --issue -d ${domain} $(acme_listen_flag) --alpn --tlsport 443 --force
+            acme_issue_domain_with_fallback "${domain}" -d "${domain}" "${listen_args[@]}" --alpn --tlsport 443 --force
+            issue_rc=$?
         else
             echo -e "${green}正在通过 ${WebPort} 端口向 Let's Encrypt 申请证书（约 10~60 秒）...${plain}"
-            ~/.acme.sh/acme.sh --issue -d ${domain} $(acme_listen_flag) --standalone --httpport ${WebPort} --force
+            acme_issue_domain_with_fallback "${domain}" -d "${domain}" "${listen_args[@]}" --standalone --httpport "${WebPort}" --force
+            issue_rc=$?
         fi
-        if [ $? -ne 0 ]; then
+        if [ $issue_rc -ne 0 ]; then
             echo -e "${red}证书签发失败，请检查 DNS 解析与 80/443 端口放行情况。${plain}"
             rm -rf ~/.acme.sh/${domain} ~/.acme.sh/${domain}_ecc
             systemctl start x-ui 2> /dev/null || rc-service x-ui start 2> /dev/null
