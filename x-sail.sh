@@ -1442,9 +1442,56 @@ disable() {
     fi
 }
 
+run_log_guard() {
+    local mode="${1:-}"
+    local guard_bin=""
+    if [[ -x "/usr/local/bin/xui-log-guard.sh" ]]; then
+        guard_bin="/usr/local/bin/xui-log-guard.sh"
+    elif [[ -x "${xui_folder}/ops/xui-log-guard.sh" ]]; then
+        guard_bin="${xui_folder}/ops/xui-log-guard.sh"
+    fi
+
+    if [[ -n "$guard_bin" ]]; then
+        echo -e "${green}正在运行日志与磁盘守卫：${guard_bin} ${mode}${plain}"
+        if [[ -n "$mode" ]]; then
+            "$guard_bin" "$mode"
+        else
+            "$guard_bin"
+        fi
+        return $?
+    fi
+
+    # 回退内置巡检与清理（当宿主机尚未安装 xui-log-guard.sh 时）
+    echo -e "${yellow}未找到 ${xui_folder}/ops/xui-log-guard.sh，使用内置日志巡检模式...${plain}"
+    echo -e "${blue}磁盘占用（根分区 /）：${plain}"
+    df -h / | sed 's/^/  /'
+    echo -e "${blue}面板日志目录占用：${plain}"
+    du -sh /var/log/x-ui "${xui_folder}"/*.log 2> /dev/null | sed 's/^/  /' || echo "  暂无日志文件"
+    if command -v journalctl > /dev/null 2>&1; then
+        echo -e "${blue}systemd journald 占用：${plain}$(journalctl --disk-usage 2> /dev/null || echo '未知')"
+    fi
+    if [[ "$mode" == "--dry-run" ]]; then
+        echo -e "${green}✓ 只读巡检完成（未执行清理）。${plain}"
+        return 0
+    fi
+    if [[ "$mode" == "--install" ]]; then
+        echo -e "${yellow}提示：请运行 x-sail update 或 install.sh 以获取完整 xui-log-guard.sh。${plain}"
+        return 1
+    fi
+    if command -v logrotate > /dev/null 2>&1 && [[ -f /etc/logrotate.d/x-ui ]]; then
+        logrotate -f /etc/logrotate.d/x-ui 2> /dev/null || true
+    fi
+    if command -v journalctl > /dev/null 2>&1; then
+        journalctl --vacuum-size=500M 2> /dev/null || true
+    fi
+    echo -e "${green}✓ 日志清理完成。${plain}"
+}
+
 show_log() {
     if [[ $release == "alpine" ]]; then
         echo -e "${green}\t1.${plain} 调试日志 (Debug Log)"
+        echo -e "${green}\t2.${plain} 日志与磁盘守卫巡检（只读）"
+        echo -e "${green}\t3.${plain} 立即执行日志守卫清理"
         echo -e "${green}\t0.${plain} 返回主菜单"
         read -rp "请选择选项: " choice
 
@@ -1458,6 +1505,18 @@ show_log() {
                     before_show_menu
                 fi
                 ;;
+            2)
+                run_log_guard --dry-run
+                if [[ $# == 0 ]]; then
+                    before_show_menu
+                fi
+                ;;
+            3)
+                run_log_guard
+                if [[ $# == 0 ]]; then
+                    before_show_menu
+                fi
+                ;;
             *)
                 echo -e "${red}无效选项，请输入有效数字。${plain}\n"
                 show_log
@@ -1466,6 +1525,9 @@ show_log() {
     else
         echo -e "${green}\t1.${plain} 实时调试日志 (Debug Log)"
         echo -e "${green}\t2.${plain} 清空所有 systemd 日志"
+        echo -e "${green}\t3.${plain} 日志与磁盘守卫巡检（只读检查，不清理）"
+        echo -e "${green}\t4.${plain} 立即执行日志守卫清理（轮转 + journald 限额）"
+        echo -e "${green}\t5.${plain} 安装 / 修复日志守卫（logrotate + 500M 限额 + 每小时 cron）"
         echo -e "${green}\t0.${plain} 返回主菜单"
         read -rp "请选择选项: " choice
 
@@ -1484,6 +1546,24 @@ show_log() {
                 sudo journalctl --vacuum-time=1s
                 echo "已清空所有日志。"
                 restart
+                ;;
+            3)
+                run_log_guard --dry-run
+                if [[ $# == 0 ]]; then
+                    before_show_menu
+                fi
+                ;;
+            4)
+                run_log_guard
+                if [[ $# == 0 ]]; then
+                    before_show_menu
+                fi
+                ;;
+            5)
+                run_log_guard --install
+                if [[ $# == 0 ]]; then
+                    before_show_menu
+                fi
                 ;;
             *)
                 echo -e "${red}无效选项，请输入有效数字。${plain}\n"
@@ -4325,6 +4405,381 @@ migrate_db_prompt() {
     migrate_db "$input" "$output"
 }
 
+# 查看已保存的面板登录凭据（优先 /root/x-sail-credentials.txt，兼容旧文件与 install-result.env）
+show_saved_credentials() {
+    local found=0
+    local cred_file=""
+    for cand in /root/x-sail-credentials.txt /root/x-panel-credentials.txt; do
+        if [[ -s "$cand" ]]; then
+            cred_file="$cand"
+            found=1
+            echo -e "${green}已找到凭据文件：${cred_file}${plain}"
+            echo ""
+            cat "$cred_file"
+            echo ""
+            break
+        fi
+    done
+
+    if [[ "$found" -eq 0 && -s "/etc/x-ui/install-result.env" ]]; then
+        found=1
+        echo -e "${green}未找到文本凭据文件，以下从 /etc/x-ui/install-result.env 读取：${plain}"
+        echo "================================="
+        (
+            # shellcheck disable=SC1091
+            source /etc/x-ui/install-result.env 2> /dev/null
+            echo -e "🌐 登录地址: ${green}${XUI_ACCESS_URL:-未知}${plain}"
+            echo -e "🔐 用户名:   ${green}${XUI_USERNAME:-未知}${plain}"
+            echo -e "🔑 密码:     ${green}${XUI_PASSWORD:-未知}${plain}"
+            echo -e "🔌 面板端口: ${green}${XUI_PANEL_PORT:-未知}${plain}"
+            echo -e "🔗 访问路径: ${green}/${XUI_WEB_BASE_PATH:-}${plain}"
+            [[ -n "${XUI_API_TOKEN:-}" ]] && echo -e "🪪 API Token: ${green}${XUI_API_TOKEN}${plain}"
+        )
+        echo "================================="
+    fi
+
+    if [[ "$found" -eq 0 ]]; then
+        LOGW "未检测到已保存的本地凭据文件（/root/x-sail-credentials.txt 或 /etc/x-ui/install-result.env）。"
+        echo -e "${yellow}提示：${plain}"
+        echo -e "  1. 可执行 ${green}x-sail settings${plain}（或菜单 11）查看当前端口、访问路径与证书地址"
+        echo -e "  2. 如忘记账号密码，可在主菜单选择 ${green}7. 重置用户名与密码${plain}"
+    else
+        echo -e "${yellow}提示：若安装后在网页内修改过密码/端口/路径，请以面板实时配置（x-sail settings）为准。${plain}"
+    fi
+
+    if [[ $# == 0 ]]; then
+        before_show_menu
+    fi
+}
+
+# 一键面板与节点诊断（服务/Xray/端口/入站/Reality密钥与回退/证书/防火墙/目标可达性/磁盘与错误日志）
+run_panel_diagnostics() {
+    local db_file="/etc/x-ui/x-ui.db"
+    local db_env_file
+    db_env_file="$(xui_env_file_path)"
+    local is_pg=0
+    if [[ -r "$db_env_file" ]] && grep -q '^XUI_DB_TYPE=postgres' "$db_env_file"; then
+        is_pg=1
+    fi
+
+    local arch_name xray_bin=""
+    arch_name="$(arch)"
+    if [[ "$arch_name" == "armv5" || "$arch_name" == "armv6" || "$arch_name" == "armv7" ]]; then
+        xray_bin="${xui_folder}/bin/xray-linux-arm32"
+    else
+        xray_bin="${xui_folder}/bin/xray-linux-${arch_name}"
+    fi
+    if [[ ! -x "$xray_bin" ]]; then
+        xray_bin=$(find "${xui_folder}/bin" -maxdepth 1 -type f -name 'xray-linux-*' -perm -111 2> /dev/null | head -n 1 || true)
+    fi
+
+    _diag_ok()   { echo -e "${green}[OK]${plain} $*"; }
+    _diag_warn() { echo -e "${yellow}[WARN]${plain} $*"; }
+    _diag_err()  { echo -e "${red}[FAIL]${plain} $*"; }
+    _diag_info() { echo -e "${blue}[INFO]${plain} $*"; }
+
+    _diag_sql() {
+        local sql="$1"
+        [[ -f "$db_file" ]] || return 0
+        if command -v sqlite3 > /dev/null 2>&1; then
+            sqlite3 -noheader "$db_file" "$sql" 2> /dev/null
+        elif command -v python3 > /dev/null 2>&1; then
+            python3 - "$db_file" "$sql" << 'PY' 2> /dev/null
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+for row in con.execute(sys.argv[2]):
+    print("|".join("" if v is None else str(v) for v in row))
+PY
+        fi
+    }
+
+    echo ""
+    echo -e "${green}==================== X-Sail 一键诊断 ====================${plain}"
+    echo "诊断时间: $(date '+%F %T %Z')"
+
+    local pub_ip=""
+    pub_ip=$(curl -fsS --max-time 6 https://api4.ipify.org 2> /dev/null || curl -fsS --max-time 6 https://ipv4.icanhazip.com 2> /dev/null || true)
+
+    echo ""
+    echo "---- 1. 面板服务与 SSL 证书 ----"
+    if [[ "$release" == "alpine" ]]; then
+        rc-service x-ui status > /dev/null 2>&1 && _diag_ok "x-ui 服务运行中 (OpenRC)" || _diag_err "x-ui 服务未运行"
+    elif command -v systemctl > /dev/null 2>&1; then
+        systemctl is-active x-ui > /dev/null 2>&1 && _diag_ok "x-ui 服务运行中 (systemd)" || _diag_err "x-ui 服务未运行"
+    fi
+    "${xui_folder}/x-ui" -v 2> /dev/null | sed 's/^/    版本: /'
+    local show_out panel_port web_path cert_path
+    show_out=$("${xui_folder}/x-ui" setting -show true 2> /dev/null | sed 's/\x1b\[[0-9;]*m//g' || true)
+    panel_port=$(printf '%s\n' "$show_out" | awk '/^port:/ {print $2; exit}')
+    web_path=$(printf '%s\n' "$show_out" | awk '/^webBasePath:/ {sub(/^webBasePath: ?/, ""); print; exit}')
+    cert_path=$("${xui_folder}/x-ui" setting -getCert true 2> /dev/null | awk -F': ' '/^cert:/ {print $2; exit}' | tr -d '[:space:]')
+    [[ -n "$panel_port" ]] && _diag_ok "面板端口: ${panel_port}   访问路径: ${web_path:-/}"
+    if [[ "$is_pg" -eq 1 ]]; then
+        _diag_info "数据库模式: PostgreSQL"
+    else
+        _diag_info "数据库模式: SQLite (${db_file})"
+    fi
+    if [[ -n "$cert_path" && -f "$cert_path" ]]; then
+        if command -v openssl > /dev/null 2>&1; then
+            local cert_end
+            cert_end=$(openssl x509 -in "$cert_path" -noout -enddate 2> /dev/null | cut -d= -f2 || true)
+            _diag_ok "SSL 证书已配置: ${cert_path}（到期: ${cert_end:-未知}）"
+        else
+            _diag_ok "SSL 证书已配置: ${cert_path}"
+        fi
+    else
+        _diag_warn "未配置面板 SSL 证书（可运行 x-sail 选 20 申请）"
+    fi
+
+    echo ""
+    echo "---- 2. Xray 内核 ----"
+    local xray_pid=""
+    xray_pid=$(pgrep -f 'xray-linux' | head -n 1 || true)
+    if [[ -n "$xray_pid" ]]; then
+        _diag_ok "xray 进程运行中 (PID ${xray_pid})"
+    else
+        _diag_err "xray 进程未运行"
+    fi
+    if [[ -n "$xray_bin" && -x "$xray_bin" && -f "${xui_folder}/bin/config.json" ]]; then
+        local xray_test_log="/tmp/xsail-xray-test.$$.log"
+        if "$xray_bin" -test -c "${xui_folder}/bin/config.json" > "$xray_test_log" 2>&1; then
+            _diag_ok "xray 配置校验通过 (${xray_bin})"
+        else
+            _diag_err "xray 配置校验失败："
+            tail -n 5 "$xray_test_log" | sed 's/^/      /'
+        fi
+        rm -f "$xray_test_log"
+    else
+        _diag_warn "未找到 xray 二进制或 bin/config.json，跳过配置校验"
+    fi
+
+    echo ""
+    echo "---- 3. 监听端口 ----"
+    if command -v ss > /dev/null 2>&1; then
+        ss -lntp 2> /dev/null | awk 'NR==1 || /xray|x-ui/' | sed 's/^/    /'
+    else
+        _diag_warn "系统缺少 ss 命令，跳过端口监听检查"
+    fi
+
+    echo ""
+    echo "---- 4. 入站与 Reality 参数 ----"
+    local inb_rows=""
+    if [[ "$is_pg" -eq 1 ]]; then
+        _diag_info "当前为 PostgreSQL 模式，入站详情请在面板 Web 界面或 PostgreSQL 管理菜单中查看"
+    else
+        inb_rows=$(_diag_sql "SELECT id||'|'||port||'|'||protocol||'|'||ifnull(remark,'')||'|'||ifnull(json_extract(stream_settings,'\$.network'),'')||'|'||ifnull(json_extract(stream_settings,'\$.security'),'')||'|'||ifnull(json_extract(stream_settings,'\$.realitySettings.target'),'')||'|'||ifnull(json_extract(stream_settings,'\$.realitySettings.serverNames'),'')||'|'||ifnull(json_extract(stream_settings,'\$.realitySettings.shortIds'),'') FROM inbounds WHERE enable=1;")
+        if [[ -z "$inb_rows" ]]; then
+            _diag_warn "未读取到已启用的入站配置（可能尚未创建节点，或缺少 sqlite3/python3）"
+        else
+            printf '    %-4s %-7s %-8s %-12s %-8s %-8s %s\n' ID 端口 协议 备注 网络 安全 伪装目标
+            while IFS='|' read -r id port proto remark net sec target snis sids; do
+                printf '    %-4s %-7s %-8s %-12s %-8s %-8s %s\n' "$id" "$port" "$proto" "$remark" "$net" "$sec" "$target"
+                [[ -n "${snis:-}" ]] && echo "         serverNames: ${snis}"
+                [[ -n "${sids:-}" ]] && echo "         shortIds   : ${sids}"
+            done <<< "$inb_rows"
+        fi
+
+        echo ""
+        echo "---- 4b. Reality 密钥与客户端 UUID 核对 ----"
+        if command -v python3 > /dev/null 2>&1 && [[ -f "$db_file" ]]; then
+            python3 - "$db_file" "${xray_bin:-}" << 'PY'
+import sqlite3, json, subprocess, sys
+db, xray = sys.argv[1], sys.argv[2]
+con = sqlite3.connect(db)
+rows = con.execute("SELECT id, port, remark, settings, stream_settings FROM inbounds WHERE enable=1").fetchall()
+found_reality = False
+for i, port, remark, settings, ss in rows:
+    try:
+        d = json.loads(ss or '{}')
+        s = json.loads(settings or '{}')
+    except Exception:
+        continue
+    if d.get('security') != 'reality':
+        continue
+    found_reality = True
+    rs = d.get('realitySettings') or {}
+    priv = rs.get('privateKey') or ''
+    stored_pub = (rs.get('settings') or {}).get('publicKey') or ''
+    derived = ''
+    if priv and xray:
+        try:
+            out = subprocess.run([xray, 'x25519', '-i', priv], capture_output=True, text=True, timeout=10).stdout
+            for line in out.splitlines():
+                low = line.lower()
+                if low.startswith('password:') or low.startswith('public key'):
+                    derived = line.split(':', 1)[1].strip()
+        except Exception:
+            pass
+    print(f"  入站 #{i} 端口 {port} 备注 {remark}  目标 {rs.get('target')}")
+    print(f"    SNI        : {rs.get('serverNames')}")
+    print(f"    shortIds   : {rs.get('shortIds')}")
+    print(f"    pbk(推导)  : {derived or '推导失败'}")
+    print(f"    pbk(配置)  : {stored_pub}")
+    if derived and stored_pub and derived != stored_pub:
+        print("    ⚠ 推导公钥与配置不一致，建议在面板里重新生成密钥！")
+    for c in (s.get('clients') or []):
+        print(f"    客户端     : email={c.get('email')} uuid={c.get('id')} flow={c.get('flow', '')}")
+if not found_reality:
+    print("  当前无已启用的 Reality 入站。")
+PY
+        else
+            _diag_warn "缺少 python3 或数据库文件，跳过密钥推导校验"
+        fi
+
+        echo ""
+        echo "---- 5. Reality 回退自测（本机公网 IP 自连）----"
+        if [[ -n "$pub_ip" && -n "$inb_rows" ]] && command -v openssl > /dev/null 2>&1; then
+            local tested_reality=0
+            while IFS='|' read -r id port proto remark net sec target snis sids; do
+                [[ "$sec" != "reality" ]] && continue
+                tested_reality=1
+                local sni
+                sni=$(echo "$snis" | tr -d '[]" ' | cut -d, -f1)
+                [[ -z "$sni" ]] && continue
+                local out
+                out=$(timeout 12 openssl s_client -connect "${pub_ip}:${port}" -servername "$sni" < /dev/null 2>&1 | grep -E 'subject=|Verify return code|alert' | head -2 | tr '\n' ' ')
+                if echo "$out" | grep -q 'subject='; then
+                    _diag_ok "端口 ${port} (SNI ${sni}) Reality 回退正常 → ${out}"
+                else
+                    _diag_err "端口 ${port} (SNI ${sni}) Reality 回退失败 → ${out:-连接超时或被拦截}"
+                fi
+            done <<< "$inb_rows"
+            [[ "$tested_reality" -eq 0 ]] && _diag_info "无启用中的 Reality 入站，跳过回退自测"
+        else
+            _diag_warn "缺少公网 IP、入站信息或 openssl，跳过回退自测"
+        fi
+    fi
+
+    echo ""
+    echo "---- 6. 本机防火墙 ----"
+    if command -v ufw > /dev/null 2>&1 && ufw status 2> /dev/null | grep -q 'Status: active'; then
+        _diag_ok "ufw 已启用"
+        ufw status 2> /dev/null | sed -n '3,15p' | sed 's/^/    /'
+    else
+        _diag_info "ufw 未启用（未启用 = 本机不拦截，仍需确认云服务器安全组）"
+    fi
+    if command -v firewall-cmd > /dev/null 2>&1 && firewall-cmd --state > /dev/null 2>&1; then
+        _diag_ok "firewalld 运行中"
+        firewall-cmd --list-ports 2> /dev/null | sed 's/^/    已放行: /'
+    fi
+    command -v iptables > /dev/null 2>&1 && iptables -S INPUT 2> /dev/null | head -3 | sed 's/^/    iptables: /'
+
+    echo ""
+    echo "---- 7. Reality 常见伪装目标可达性（服务器侧）----"
+    local bad_targets=0
+    local target_spec h p
+    for target_spec in tesla.com:443 sega.com:443 apple.com:443 icloud.com:443 lovelive-anime.jp:443 meta.com:443; do
+        h="${target_spec%%:*}"
+        p="${target_spec##*:}"
+        if timeout 5 bash -c "cat < /dev/null > /dev/tcp/${h}/${p}" 2> /dev/null; then
+            _diag_ok "${target_spec} 可达"
+        else
+            _diag_err "${target_spec} 不可达"
+            bad_targets=$((bad_targets + 1))
+        fi
+    done
+
+    echo ""
+    echo "---- 8. 出网连通性、时间与磁盘 ----"
+    curl -fsS -o /dev/null --max-time 8 https://www.google.com 2> /dev/null && _diag_ok "google.com 可访问" || _diag_warn "google.com 不可访问"
+    _diag_info "服务器时间: $(date '+%F %T %Z')   公网 IP: ${pub_ip:-未知}"
+    local root_pct
+    root_pct=$(df -P / 2> /dev/null | awk 'NR==2 {print $5}')
+    _diag_info "根分区使用率: ${root_pct:-未知}   journald: $(journalctl --disk-usage 2> /dev/null | grep -oE '[0-9.]+[KMG]' | head -1 || echo '未知')"
+
+    echo ""
+    echo "---- 9. 最近错误日志（最多 8 条）----"
+    if command -v journalctl > /dev/null 2>&1; then
+        local err_lines
+        err_lines=$(journalctl -u x-ui -n 150 --no-pager 2> /dev/null | grep -iE 'error|failed|panic|refused|timeout|reality' | tail -n 8 || true)
+        if [[ -n "$err_lines" ]]; then
+            printf '%s\n' "$err_lines" | sed 's/^/    /'
+        else
+            _diag_ok "最近 150 条日志无明显错误"
+        fi
+    else
+        _diag_info "系统无 journalctl，跳过日志扫描"
+    fi
+
+    echo ""
+    echo -e "${green}==================== 诊断结论 ====================${plain}"
+    local sample_ip="${pub_ip:-<服务器IP>}"
+    local sample_port="${panel_port:-443}"
+    if [[ "$bad_targets" -gt 0 ]]; then
+        _diag_warn "有 ${bad_targets} 个 Reality 常见目标不可达：创建节点时请避开不可达域名。"
+    else
+        _diag_ok "服务器侧基础检查完成。若客户端仍无法连接，请按以下顺序排查："
+    fi
+    echo "  A. 云服务器控制台安全组是否放行了面板端口与节点入站端口（TCP/UDP）"
+    echo "  B. 在本地测试端口连通性："
+    echo "       Windows:     Test-NetConnection ${sample_ip} -Port ${sample_port}"
+    echo "       macOS/Linux: nc -zv ${sample_ip} ${sample_port}"
+    echo "  C. 检查客户端与服务器时间偏差（需小于 60 秒）"
+    echo "  D. 确认客户端核心支持 Reality / Vision（v2rayN 6.x+ / v2rayNG 1.8+ / mihomo / sing-box）"
+    echo "=================================================="
+
+    if [[ $# == 0 ]]; then
+        before_show_menu
+    fi
+}
+
+# Cloudflare WARP Socks5 / WireProxy 管理（宿主机级代理；面板 Web 端也内置了 WARP 出站）
+warp_cloudflare() {
+    echo ""
+    echo -e "${green}════════ Cloudflare WARP Socks5 管理 ════════${plain}"
+    echo -e "${yellow}提示：X-Sail Web 面板已内置 WARP 出站；此处用于管理宿主机 WireProxy Socks5 代理。${plain}"
+    echo -e "${green}\t1.${plain} 安装 WARP Socks5 代理 (WireProxy)"
+    echo -e "${green}\t2.${plain} 切换账户类型 (free / plus / team)"
+    echo -e "${green}\t3.${plain} 开启 / 关闭 WireProxy"
+    echo -e "${green}\t4.${plain} 查看 WARP 状态"
+    echo -e "${green}\t5.${plain} 卸载 WARP"
+    echo -e "${green}\t0.${plain} 返回主菜单"
+    read -rp "请输入选项 [0-5]: " choice
+    case "$choice" in
+        0)
+            show_menu
+            return
+            ;;
+        1)
+            bash <(curl -fsSL https://raw.githubusercontent.com/hamid-gh98/x-ui-scripts/main/install_warp_proxy.sh)
+            ;;
+        2)
+            if command -v warp > /dev/null 2>&1; then
+                warp a
+            else
+                LOGW "尚未安装 warp 命令，请先选择 1 安装 WARP Socks5 代理。"
+            fi
+            ;;
+        3)
+            if command -v warp > /dev/null 2>&1; then
+                warp y
+            else
+                LOGW "尚未安装 warp 命令，请先选择 1 安装 WARP Socks5 代理。"
+            fi
+            ;;
+        4)
+            if command -v warp > /dev/null 2>&1; then
+                warp status 2> /dev/null || warp s 2> /dev/null || systemctl status wireproxy --no-pager 2> /dev/null || true
+            else
+                LOGW "尚未安装 warp 命令，请先选择 1 安装 WARP Socks5 代理。"
+            fi
+            ;;
+        5)
+            if command -v warp > /dev/null 2>&1; then
+                warp u
+            else
+                LOGW "未检测到已安装的 WARP。"
+            fi
+            ;;
+        *)
+            LOGE "无效选项，请输入 0-5 之间的数字。"
+            ;;
+    esac
+    if [[ $# == 0 ]]; then
+        before_show_menu
+    fi
+}
+
 show_usage() {
     echo -e "┌────────────────────────────────────────────────────────────────┐
 │  ${blue}X-Sail 面板管理命令用法 (兼容 x-ui 命令):${plain}                      │
@@ -4338,8 +4793,12 @@ show_usage() {
 │  ${blue}x-sail settings${plain}            - 查看当前配置信息                 │
 │  ${blue}x-sail enable${plain}              - 启用开机自启                     │
 │  ${blue}x-sail disable${plain}             - 禁用开机自启                     │
-│  ${blue}x-sail log${plain}                 - 查看日志                         │
+│  ${blue}x-sail log${plain}                 - 查看日志与日志守卫               │
+│  ${blue}x-sail log-guard${plain}           - 执行日志与磁盘守卫巡检/清理      │
 │  ${blue}x-sail banlog${plain}              - 查看 Fail2ban 封禁日志           │
+│  ${blue}x-sail creds${plain}               - 查看已保存的面板登录凭据         │
+│  ${blue}x-sail diag${plain}                - 一键面板与节点连接诊断           │
+│  ${blue}x-sail warp${plain}                - Cloudflare WARP Socks5 管理      │
 │  ${blue}x-sail update${plain}              - 更新面板                         │
 │  ${blue}x-sail update-dev${plain}          - 更新至 Dev 最新提交版            │
 │  ${blue}x-sail update-all-geofiles${plain} - 更新全部 Geo 规则文件            │
@@ -4375,7 +4834,7 @@ show_menu() {
 │  ${green}14.${plain} 重启面板                                  │
 │  ${green}15.${plain} 仅重启 Xray                               │
 │  ${green}16.${plain} 查看运行状态                              │
-│  ${green}17.${plain} 日志管理                                  │
+│  ${green}17.${plain} 日志管理（含日志与磁盘守卫）              │
 │────────────────────────────────────────────────│
 │  ${green}18.${plain} 启用开机自启                              │
 │  ${green}19.${plain} 禁用开机自启                              │
@@ -4391,10 +4850,14 @@ show_menu() {
 │  ${green}27.${plain} 更新 Geo 规则文件                         │
 │  ${green}28.${plain} Speedtest 测速 (Ookla)                    │
 │  ${green}29.${plain} Librespeed 测速                           │
+│────────────────────────────────────────────────│
+│  ${green}30.${plain} 查看已保存的面板凭据                      │
+│  ${green}31.${plain} 一键面板与节点诊断                        │
+│  ${green}32.${plain} Cloudflare WARP Socks5 管理               │
 ╚────────────────────────────────────────────────╝
 "
     show_status
-    echo && read -rp "请输入选项 [0-29]: " num
+    echo && read -rp "请输入选项 [0-32]: " num
 
     case "${num}" in
         0)
@@ -4487,8 +4950,17 @@ show_menu() {
         29)
             run_librespeed
             ;;
+        30)
+            show_saved_credentials
+            ;;
+        31)
+            check_install && run_panel_diagnostics
+            ;;
+        32)
+            warp_cloudflare
+            ;;
         *)
-            LOGE "请输入正确的数字选项 [0-29]"
+            LOGE "请输入正确的数字选项 [0-32]"
             ;;
     esac
 }
@@ -4522,8 +4994,20 @@ if [[ $# -gt 0 ]]; then
         "log")
             check_install 0 && show_log 0
             ;;
+        "log-guard")
+            run_log_guard "${2:-}"
+            ;;
         "banlog")
             check_install 0 && show_banlog 0
+            ;;
+        "creds")
+            show_saved_credentials 0
+            ;;
+        "diag")
+            check_install 0 && run_panel_diagnostics 0
+            ;;
+        "warp")
+            warp_cloudflare 0
             ;;
         "setup-fail2ban")
             setup_fail2ban_for_lifecycle "${2:-update}"
