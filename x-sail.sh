@@ -1696,6 +1696,8 @@ show_log() {
 bbr_menu() {
     echo -e "${green}\t1.${plain} 启用 BBR"
     echo -e "${green}\t2.${plain} 禁用 BBR"
+    echo -e "${green}\t3.${plain} 应用内核网络深度调优（按内存自动分档缓冲区 / MTU / 低抖动）"
+    echo -e "${green}\t4.${plain} 回滚内核网络深度调优（删除 99-xsail-tuning.conf）"
     echo -e "${green}\t0.${plain} 返回主菜单"
     read -rp "请选择选项: " choice
     case "$choice" in
@@ -1710,6 +1712,14 @@ bbr_menu() {
             disable_bbr
             bbr_menu
             ;;
+        3)
+            apply_network_tuning
+            bbr_menu
+            ;;
+        4)
+            rollback_network_tuning
+            bbr_menu
+            ;;
         *)
             echo -e "${red}无效选项，请输入有效数字。${plain}\n"
             bbr_menu
@@ -1717,11 +1727,133 @@ bbr_menu() {
     esac
 }
 
+apply_network_tuning() {
+    if ! command -v sysctl > /dev/null 2>&1; then
+        echo -e "${red}未找到 sysctl 命令，无法执行内核网络调优。${plain}"
+        return 1
+    fi
+    local probe_path="${XSAIL_SYSCTL_PROBE_PATH:-/proc/sys/net/core/rmem_max}"
+    if [[ ! -w "$probe_path" ]]; then
+        echo -e "${yellow}当前环境内核参数只读（如容器环境），无法修改内核网络参数。${plain}"
+        return 1
+    fi
+    local sysctl_file="${XSAIL_SYSCTL_FILE:-/etc/sysctl.d/99-xsail-tuning.conf}"
+    local sysctl_dir
+    sysctl_dir="$(dirname "$sysctl_file")"
+    if [[ ! -d "$sysctl_dir" ]] || [[ ! -w "$sysctl_dir" ]]; then
+        echo -e "${red}目录 ${sysctl_dir} 不可写，无法写入配置。${plain}"
+        return 1
+    fi
+
+    local mem_kb="${XSAIL_MEM_KB:-}"
+    if [[ -z "$mem_kb" ]] && [[ -r /proc/meminfo ]]; then
+        mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2> /dev/null || true)"
+    fi
+    [[ "$mem_kb" =~ ^[0-9]+$ ]] || mem_kb=1048576
+
+    local buf_max buf_def tcp_wmem_def somaxconn backlog conntrack_max tier_label
+    if (( mem_kb <= 524288 )); then
+        buf_max=8388608
+        buf_def=131072
+        tcp_wmem_def=65536
+        somaxconn=1024
+        backlog=4096
+        conntrack_max=65536
+        tier_label="<=512MB (8MB buffer)"
+    elif (( mem_kb <= 1572864 )); then
+        buf_max=16777216
+        buf_def=131072
+        tcp_wmem_def=65536
+        somaxconn=2048
+        backlog=8192
+        conntrack_max=131072
+        tier_label="<=1.5GB (16MB buffer)"
+    else
+        buf_max=33554432
+        buf_def=262144
+        tcp_wmem_def=131072
+        somaxconn=4096
+        backlog=16384
+        conntrack_max=262144
+        tier_label=">=2GB (32MB buffer)"
+    fi
+
+    local tmp_file="${sysctl_file}.tmp.$$"
+    {
+        echo "# Managed by X-Sail network tuning (tier: ${tier_label})"
+        echo "# Delete this file and run 'sysctl --system' to roll back."
+        echo "net.core.rmem_max = ${buf_max}"
+        echo "net.core.wmem_max = ${buf_max}"
+        echo "net.core.rmem_default = ${buf_def}"
+        echo "net.core.wmem_default = ${buf_def}"
+        echo "net.ipv4.tcp_rmem = 4096 131072 ${buf_max}"
+        echo "net.ipv4.tcp_wmem = 4096 ${tcp_wmem_def} ${buf_max}"
+        echo "net.ipv4.tcp_slow_start_after_idle = 0"
+        echo "net.ipv4.tcp_mtu_probing = 1"
+        echo "net.ipv4.tcp_notsent_lowat = 16384"
+        echo "net.core.somaxconn = ${somaxconn}"
+        echo "net.core.netdev_max_backlog = ${backlog}"
+    } > "$tmp_file"
+
+    if [[ "${SKIP_BBR:-0}" != "1" ]]; then
+        modprobe tcp_bbr 2> /dev/null || true
+        local avail_cc current_cc
+        avail_cc="$(sysctl -n net.ipv4.tcp_available_congestion_control 2> /dev/null || true)"
+        current_cc="$(sysctl -n net.ipv4.tcp_congestion_control 2> /dev/null || true)"
+        if [[ " ${avail_cc} " == *" bbr "* ]] || [[ "$current_cc" == "bbr" ]]; then
+            {
+                echo "net.core.default_qdisc = fq"
+                echo "net.ipv4.tcp_congestion_control = bbr"
+            } >> "$tmp_file"
+        fi
+    fi
+
+    local conntrack_proc="${XSAIL_CONNTRACK_PROC:-/proc/sys/net/netfilter/nf_conntrack_max}"
+    if [[ -w "$conntrack_proc" ]]; then
+        {
+            echo "net.netfilter.nf_conntrack_max = ${conntrack_max}"
+            echo "net.netfilter.nf_conntrack_udp_timeout = 30"
+            echo "net.netfilter.nf_conntrack_udp_timeout_stream = 120"
+        } >> "$tmp_file"
+    fi
+
+    mv -f "$tmp_file" "$sysctl_file"
+    chmod 644 "$sysctl_file" 2> /dev/null || true
+
+    if ! sysctl -p "$sysctl_file" > /dev/null 2>&1; then
+        while IFS='=' read -r k v; do
+            k="${k//[[:space:]]/}"
+            [[ -z "$k" || "$k" == \#* ]] && continue
+            v="$(printf '%s' "$v" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            sysctl -w "${k}=${v}" > /dev/null 2>&1 || true
+        done < "$sysctl_file"
+    fi
+
+    echo -e "${green}✓ 已应用内核网络深度调优（档位：${tier_label}，配置文件：${sysctl_file}）${plain}"
+}
+
+rollback_network_tuning() {
+    local sysctl_file="${XSAIL_SYSCTL_FILE:-/etc/sysctl.d/99-xsail-tuning.conf}"
+    if [[ ! -f "$sysctl_file" ]]; then
+        echo -e "${yellow}未检测到 ${sysctl_file}，当前未应用 X-Sail 网络深度调优。${plain}"
+        return 0
+    fi
+    rm -f "$sysctl_file"
+    sysctl --system > /dev/null 2>&1 || true
+    echo -e "${green}✓ 已删除 ${sysctl_file} 并重新加载系统 sysctl 配置（部分已放大的内核参数将在重启后完全恢复默认）。${plain}"
+}
+
 disable_bbr() {
 
     if [[ $(sysctl -n net.ipv4.tcp_congestion_control) != "bbr" ]] || [[ ! $(sysctl -n net.core.default_qdisc) =~ ^(fq|cake)$ ]]; then
         echo -e "${yellow}当前未启用 BBR。${plain}"
         before_show_menu
+    fi
+
+    local tuning_file="${XSAIL_SYSCTL_FILE:-/etc/sysctl.d/99-xsail-tuning.conf}"
+    if [ -f "$tuning_file" ]; then
+        sed -i '/^net\.core\.default_qdisc[[:space:]]*=/d' "$tuning_file"
+        sed -i '/^net\.ipv4\.tcp_congestion_control[[:space:]]*=/d' "$tuning_file"
     fi
 
     if [ -f "/etc/sysctl.d/99-bbr-x-ui.conf" ]; then
@@ -1735,6 +1867,8 @@ disable_bbr() {
             sed -i 's/net.ipv4.tcp_congestion_control=bbr/net.ipv4.tcp_congestion_control=cubic/' /etc/sysctl.conf
             sysctl -p
         fi
+        sysctl -w net.core.default_qdisc=pfifo_fast > /dev/null 2>&1 || true
+        sysctl -w net.ipv4.tcp_congestion_control=cubic > /dev/null 2>&1 || true
     fi
 
     if [[ $(sysctl -n net.ipv4.tcp_congestion_control) != "bbr" ]]; then
