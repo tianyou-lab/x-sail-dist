@@ -1,7 +1,7 @@
 #!/bin/bash
 # X-Sail v3.12+ 一键安装脚本（中文汉化增强版）
 # 用法：
-#   bash <(curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/install.sh)
+#   (command -v curl >/dev/null || { command -v apt-get >/dev/null && apt-get update && apt-get install -y curl ca-certificates; } || { command -v dnf >/dev/null && dnf install -y curl ca-certificates; } || { command -v yum >/dev/null && yum install -y curl ca-certificates; } || { command -v apk >/dev/null && apk add --no-cache curl bash ca-certificates; } || { command -v pacman >/dev/null && pacman -Sy --noconfirm curl ca-certificates; } || { command -v zypper >/dev/null && zypper install -y curl ca-certificates; }) && curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/install.sh -o /tmp/xsail-install.sh && bash /tmp/xsail-install.sh && rm -f /tmp/xsail-install.sh
 # 可选环境变量：
 #   PANEL_PORT / XUI_PANEL_PORT   面板端口（不填则随机生成空闲端口）
 #   WEB_PATH / XUI_WEB_BASE_PATH  面板访问路径（不填则随机生成 18 位路径）
@@ -3412,7 +3412,7 @@ CREDEOF
     echo "============================================="
     echo "脚本名称: X-Sail 面板自动化安装工具"
     echo "贡献者: 天道酬勤  欢迎TK交流VX：wzhr000"
-    echo "版本: ${tag_version:-v3.12.2}"
+    echo "版本: ${tag_version:-v3.12.3}"
     echo "============================================="
     echo -e "${green}安装完成！请访问面板进行配置，终端输入 x-sail 可随时打开管理菜单（兼容 x-ui）${plain}"
 }
