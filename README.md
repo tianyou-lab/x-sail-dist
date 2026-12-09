@@ -73,8 +73,10 @@
 ### 全新安装（含域名与免费证书）
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/install.sh)
+(command -v curl >/dev/null || { command -v apt-get >/dev/null && apt-get update && apt-get install -y curl ca-certificates; } || { command -v dnf >/dev/null && dnf install -y curl ca-certificates; } || { command -v yum >/dev/null && yum install -y curl ca-certificates; } || { command -v apk >/dev/null && apk add --no-cache curl bash ca-certificates; } || { command -v pacman >/dev/null && pacman -Sy --noconfirm curl ca-certificates; } || { command -v zypper >/dev/null && zypper install -y curl ca-certificates; }) && curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/install.sh -o /tmp/xsail-install.sh && bash /tmp/xsail-install.sh && rm -f /tmp/xsail-install.sh
 ```
+
+> 说明：精简系统（如 RackNerd 最小化 Debian/Ubuntu/CentOS/Alpine 镜像）若未预装 `curl`，上述命令会自动安装 `curl` 与 `ca-certificates` 后再启动安装脚本。
 
 安装过程会询问**是否使用域名并自动签发 Let's Encrypt 证书**；安装完成后自动开启证书续期（acme.sh cron，续期后自动重启面板），并自动随机化访问路径与订阅路径。
 
@@ -83,13 +85,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main
 可直接在面板右上角点击版本号执行 **「更新面板」**，或在服务器终端执行：
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/update.sh)
+(command -v curl >/dev/null || { command -v apt-get >/dev/null && apt-get update && apt-get install -y curl ca-certificates; } || { command -v dnf >/dev/null && dnf install -y curl ca-certificates; } || { command -v yum >/dev/null && yum install -y curl ca-certificates; } || { command -v apk >/dev/null && apk add --no-cache curl bash ca-certificates; } || { command -v pacman >/dev/null && pacman -Sy --noconfirm curl ca-certificates; } || { command -v zypper >/dev/null && zypper install -y curl ca-certificates; }) && curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/update.sh -o /tmp/xsail-update.sh && bash /tmp/xsail-update.sh && rm -f /tmp/xsail-update.sh
 ```
 
 如需指定升级到某个版本标签（例如 `v3.12.0`）：
 
 ```bash
-XUI_UPDATE_TAG="v3.12.0" bash <(curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/update.sh)
+(command -v curl >/dev/null || { command -v apt-get >/dev/null && apt-get update && apt-get install -y curl ca-certificates; } || { command -v dnf >/dev/null && dnf install -y curl ca-certificates; } || { command -v yum >/dev/null && yum install -y curl ca-certificates; } || { command -v apk >/dev/null && apk add --no-cache curl bash ca-certificates; } || { command -v pacman >/dev/null && pacman -Sy --noconfirm curl ca-certificates; } || { command -v zypper >/dev/null && zypper install -y curl ca-certificates; }) && curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/update.sh -o /tmp/xsail-update.sh && XUI_UPDATE_TAG="v3.12.0" bash /tmp/xsail-update.sh && rm -f /tmp/xsail-update.sh
 ```
 
 ---
