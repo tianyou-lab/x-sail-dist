@@ -903,27 +903,33 @@ setup_network_tuning() {
     fi
     [[ "$mem_kb" =~ ^[0-9]+$ ]] || mem_kb=1048576
 
-    local buf_max buf_def tcp_wmem_def somaxconn backlog conntrack_max tier_label
+    local buf_max buf_def tcp_rmem_def tcp_wmem_def tcp_mem somaxconn backlog conntrack_max tier_label
     if (( mem_kb <= 524288 )); then
         buf_max=8388608
-        buf_def=131072
-        tcp_wmem_def=65536
+        buf_def=262144
+        tcp_rmem_def=131072
+        tcp_wmem_def=131072
+        tcp_mem=""
         somaxconn=1024
         backlog=4096
         conntrack_max=65536
         tier_label="<=512MB (8MB buffer)"
     elif (( mem_kb <= 1572864 )); then
         buf_max=16777216
-        buf_def=131072
-        tcp_wmem_def=65536
+        buf_def=262144
+        tcp_rmem_def=262144
+        tcp_wmem_def=262144
+        tcp_mem=""
         somaxconn=2048
         backlog=8192
         conntrack_max=131072
         tier_label="<=1.5GB (16MB buffer)"
     else
         buf_max=33554432
-        buf_def=262144
-        tcp_wmem_def=131072
+        buf_def=524288
+        tcp_rmem_def=524288
+        tcp_wmem_def=524288
+        tcp_mem="98304 196608 393216"
         somaxconn=4096
         backlog=16384
         conntrack_max=262144
@@ -938,15 +944,23 @@ setup_network_tuning() {
         echo "net.core.wmem_max = ${buf_max}"
         echo "net.core.rmem_default = ${buf_def}"
         echo "net.core.wmem_default = ${buf_def}"
-        echo "net.ipv4.tcp_rmem = 4096 131072 ${buf_max}"
+        echo "net.ipv4.tcp_rmem = 4096 ${tcp_rmem_def} ${buf_max}"
         echo "net.ipv4.tcp_wmem = 4096 ${tcp_wmem_def} ${buf_max}"
+        if [[ -n "$tcp_mem" ]]; then
+            echo "net.ipv4.tcp_mem = ${tcp_mem}"
+        fi
+        echo "net.ipv4.tcp_moderate_rcvbuf = 1"
+        echo "net.ipv4.tcp_window_scaling = 1"
         echo "net.ipv4.tcp_slow_start_after_idle = 0"
         echo "net.ipv4.tcp_mtu_probing = 1"
-        echo "net.ipv4.tcp_notsent_lowat = 16384"
+        echo "net.ipv4.tcp_notsent_lowat = 4294967295"
+        echo "net.ipv4.tcp_ecn = 0"
+        echo "net.ipv4.tcp_fastopen = 3"
         echo "net.core.somaxconn = ${somaxconn}"
         echo "net.core.netdev_max_backlog = ${backlog}"
     } > "$tmp_file"
 
+    local bbr_fq_enabled=0
     if [[ "${SKIP_BBR:-0}" != "1" ]]; then
         modprobe tcp_bbr 2> /dev/null || true
         local avail_cc current_cc
@@ -957,6 +971,7 @@ setup_network_tuning() {
                 echo "net.core.default_qdisc = fq"
                 echo "net.ipv4.tcp_congestion_control = bbr"
             } >> "$tmp_file"
+            bbr_fq_enabled=1
         fi
     fi
 
@@ -980,6 +995,20 @@ setup_network_tuning() {
             v="$(printf '%s' "$v" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
             sysctl -w "${k}=${v}" > /dev/null 2>&1 || true
         done < "$sysctl_file"
+    fi
+
+    # Apply fq on the active default egress interface immediately without rebooting.
+    if [[ "$bbr_fq_enabled" == "1" ]] && [[ "${XSAIL_SKIP_TC_APPLY:-0}" != "1" ]] && command -v tc > /dev/null 2>&1 && command -v ip > /dev/null 2>&1; then
+        modprobe sch_fq 2> /dev/null || true
+        local default_iface
+        default_iface="$(ip route show default 2> /dev/null | awk '/default/ {for (i=1;i<=NF;i++) if ($i=="dev") {print $(i+1); exit}}')"
+        if [[ -n "$default_iface" ]]; then
+            if tc qdisc show dev "$default_iface" 2> /dev/null | grep -q '^qdisc mq '; then
+                tc qdisc replace dev "$default_iface" root mq 2> /dev/null || tc qdisc replace dev "$default_iface" root fq 2> /dev/null || true
+            else
+                tc qdisc replace dev "$default_iface" root fq 2> /dev/null || true
+            fi
+        fi
     fi
 
     local cc
