@@ -967,29 +967,29 @@ install_base() {
     echo -e "${green}[1/6] 检查并安装基础依赖...${plain}"
     case "${release}" in
         ubuntu | debian | armbian)
-            apt-get update && apt-get install -y -q cron curl tar tzdata socat ca-certificates openssl
+            apt-get update && apt-get install -y -q cron curl tar tzdata socat ca-certificates openssl iptables
             ;;
         fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf makecache -y && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl
+            dnf makecache -y && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl iptables
             ;;
         centos)
             if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum makecache -y && yum install -y cronie curl tar tzdata socat ca-certificates openssl
+                yum makecache -y && yum install -y cronie curl tar tzdata socat ca-certificates openssl iptables
             else
-                dnf makecache -y && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl
+                dnf makecache -y && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl iptables
             fi
             ;;
         arch | manjaro | parch)
-            pacman -Sy --noconfirm cronie curl tar tzdata socat ca-certificates openssl
+            pacman -Sy --noconfirm cronie curl tar tzdata socat ca-certificates openssl iptables
             ;;
         opensuse-tumbleweed | opensuse-leap)
-            zypper refresh && zypper -q install -y cron curl tar timezone socat ca-certificates openssl
+            zypper refresh && zypper -q install -y cron curl tar timezone socat ca-certificates openssl iptables
             ;;
         alpine)
-            apk update && apk add dcron curl tar tzdata socat ca-certificates openssl flock
+            apk update && apk add dcron curl tar tzdata socat ca-certificates openssl flock iptables
             ;;
         *)
-            apt-get update && apt-get install -y -q cron curl tar tzdata socat ca-certificates openssl
+            apt-get update && apt-get install -y -q cron curl tar tzdata socat ca-certificates openssl iptables
             ;;
     esac
 }
@@ -3456,7 +3456,7 @@ CREDEOF
     echo "============================================="
     echo "脚本名称: X-Sail 面板自动化安装工具"
     echo "贡献者: 天道酬勤  欢迎TK交流VX：wzhr000"
-    echo "版本: ${tag_version:-v3.12.5}"
+    echo "版本: ${tag_version:-v3.12.6}"
     echo "============================================="
     echo -e "${green}安装完成！请访问面板进行配置，终端输入 x-sail 可随时打开管理菜单（兼容 x-ui）${plain}"
 }
