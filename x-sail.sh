@@ -1082,7 +1082,7 @@ uninstall() {
     echo ""
     echo -e "卸载成功。\n"
     echo "如需重新安装 X-Sail 面板，可执行以下命令："
-    echo -e "${green}(command -v curl >/dev/null || { command -v apt-get >/dev/null && apt-get update && apt-get install -y curl ca-certificates; } || { command -v dnf >/dev/null && dnf install -y curl ca-certificates; } || { command -v yum >/dev/null && yum install -y curl ca-certificates; } || { command -v apk >/dev/null && apk add --no-cache curl bash ca-certificates; } || { command -v pacman >/dev/null && pacman -Sy --noconfirm curl ca-certificates; } || { command -v zypper >/dev/null && zypper install -y curl ca-certificates; }) && curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/install.sh -o /tmp/xsail-install.sh && bash /tmp/xsail-install.sh && rm -f /tmp/xsail-install.sh${plain}"
+    echo -e "${green}u=https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/install.sh; bash <(curl -fsSL \$u 2>/dev/null || wget -qO- \$u)${plain}"
     echo ""
     # Trap the SIGTERM signal
     trap delete_script SIGTERM

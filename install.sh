@@ -1,7 +1,7 @@
 #!/bin/bash
 # X-Sail v3.12+ 一键安装脚本（中文汉化增强版）
 # 用法：
-#   (command -v curl >/dev/null || { command -v apt-get >/dev/null && apt-get update && apt-get install -y curl ca-certificates; } || { command -v dnf >/dev/null && dnf install -y curl ca-certificates; } || { command -v yum >/dev/null && yum install -y curl ca-certificates; } || { command -v apk >/dev/null && apk add --no-cache curl bash ca-certificates; } || { command -v pacman >/dev/null && pacman -Sy --noconfirm curl ca-certificates; } || { command -v zypper >/dev/null && zypper install -y curl ca-certificates; }) && curl -fsSL https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/install.sh -o /tmp/xsail-install.sh && bash /tmp/xsail-install.sh && rm -f /tmp/xsail-install.sh
+#   u=https://raw.githubusercontent.com/tianyou-lab/x-sail-dist/main/install.sh; bash <(curl -fsSL $u 2>/dev/null || wget -qO- $u)
 # 可选环境变量：
 #   PANEL_PORT / XUI_PANEL_PORT   面板端口（不填则随机生成空闲端口）
 #   WEB_PATH / XUI_WEB_BASE_PATH  面板访问路径（不填则随机生成 18 位路径）
